@@ -40,14 +40,30 @@ function round6(n: number): number {
 }
 
 /**
+ * Total del comprobante (CFDI40119).
+ *
+ * El SAT compara `Total` contra subtotal − descuento + impuestos ya
+ * expresados en los decimales de la moneda. MXN usa 2. Cada acumulado
+ * (trasladados, retenidos) se redondea a centavos y después se combinan.
+ * Redondear el neto con 6 decimales se desvía un centavo cuando el
+ * tercer decimal de un impuesto cae del lado contrario al del otro.
+ */
+export function totalComprobanteCfdi(
+  subtotal: number,
+  impuestosTrasladados: number,
+  impuestosRetenidos: number,
+): number {
+  return round2(round2(subtotal) + round2(impuestosTrasladados) - round2(impuestosRetenidos));
+}
+
+/**
  * Calcula IVA (impuesto 002) y retención para la tarifa de un viaje de ingreso.
  *
  * La base queda a 2 decimales. El IVA y la retención de la partida conservan
  * hasta 6 decimales (`Base × tasa`), porque el SAT compara ese importe
- * contra el producto exacto. El total de la línea se redondea a centavos
- * una sola vez, al final.
+ * contra el producto exacto. El total del comprobante usa
+ * `totalComprobanteCfdi`: cada impuesto baja a centavos antes de sumarse.
  *
- * Fórmula: `total = round2(subtotal + iva − retención)`.
  * Defaults: IVA 16%, retención 4%.
  *
  * @param tarifa - Monto base del flete (subtotal).
@@ -63,7 +79,7 @@ export function computeTripInvoiceTaxes(tarifa: number, opts: InvoiceTaxOpts = {
   const retTasa = opts.retencionTasa ?? 0.04;
   const iva = round6(subtotal * ivaTasa);
   const retencion = round6(subtotal * retTasa);
-  const total = round2(subtotal + iva - retencion);
+  const total = totalComprobanteCfdi(subtotal, iva, retencion);
   const traslados: ImpuestoLinea[] = [
     {
       Base: subtotal,

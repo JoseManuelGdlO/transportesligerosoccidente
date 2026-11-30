@@ -83,6 +83,41 @@ describe("mapConceptos", () => {
     assert.equal(r.conceptos[1].Traslados?.[0]?.Importe, 80);
   });
 
+  it("total del comprobante redondea la suma de impuestos, no el neto de cada partida", () => {
+    const conceptos: TripCfdiConcepto[] = [1, 2].map(() => ({
+      clave_prod_serv: "78101802",
+      cantidad: 1,
+      clave_unidad: "E54",
+      unidad: "Viaje",
+      descripcion: "Flete",
+      valor_unitario: 1.13,
+      objeto_imp: "02" as const,
+    }));
+    const r = mapConceptos(fakeTrip({ cfdi_conceptos: conceptos }), fakeTruck(), "ingreso", {});
+    assert.equal(r.conceptos[0].Traslados?.[0]?.Importe, 0.1808);
+    assert.equal(r.conceptos[0].Retenciones?.[0]?.Importe, 0.0452);
+    assert.equal(r.subtotal, 2.26);
+    // Σ IVA 0.3616 → 0.36; Σ retención 0.0904 → 0.09; 2.26 + 0.36 − 0.09
+    assert.equal(r.total, 2.53);
+  });
+
+  it("ingreso de 2844.38 timbra el total que espera el SAT", () => {
+    const conceptos: TripCfdiConcepto[] = [
+      {
+        clave_prod_serv: "78101802",
+        cantidad: 1,
+        clave_unidad: "E54",
+        unidad: "Viaje",
+        descripcion: "FLETE POR DEVOLUCION",
+        valor_unitario: 2844.38,
+        objeto_imp: "02",
+      },
+    ];
+    const r = mapConceptos(fakeTrip({ cfdi_conceptos: conceptos, tarifa: "2844.38" }), fakeTruck(), "ingreso", {});
+    assert.equal(r.subtotal, 2844.38);
+    assert.equal(r.total, 3185.7);
+  });
+
   it("no envía comentarios como NoIdentificacion", () => {
     const con = mapConceptos(fakeTrip(), fakeTruck(), "ingreso", {});
     assert.equal(con.conceptos[0].NoIdentificacion, undefined);

@@ -1,7 +1,7 @@
 import type { Trip, Truck } from "../../../models";
 import type { TipoComprobanteTimbrado } from "../types";
 import type { ConceptoCFDI40 } from "./types";
-import { computeTripInvoiceTaxes } from "./invoiceTaxes";
+import { computeTripInvoiceTaxes, totalComprobanteCfdi } from "./invoiceTaxes";
 import type { InvoiceTaxOpts } from "./invoiceTaxes";
 import { tripRouteLabelFromModel } from "../../tripRouteLabel";
 import type { TripCfdiConcepto } from "../../../types/tripCfdiConcepto";
@@ -123,14 +123,15 @@ export function mapConceptos(
       : [fallbackIngresoConcepto(trip, truck, taxOpts)];
 
   let subtotal = 0;
-  let total = 0;
+  let traslados = 0;
+  let retenciones = 0;
   for (const c of conceptos) {
     const base = Number(c.Importe) || 0;
     subtotal = round2(subtotal + base);
-    const iva = (c.Traslados ?? []).reduce((s, t) => s + (Number(t.Importe) || 0), 0);
-    const ret = (c.Retenciones ?? []).reduce((s, t) => s + (Number(t.Importe) || 0), 0);
-    total = round2(total + base + iva - ret);
+    traslados += (c.Traslados ?? []).reduce((s, t) => s + (Number(t.Importe) || 0), 0);
+    retenciones += (c.Retenciones ?? []).reduce((s, t) => s + (Number(t.Importe) || 0), 0);
   }
+  const total = totalComprobanteCfdi(subtotal, traslados, retenciones);
 
   return {
     conceptos,

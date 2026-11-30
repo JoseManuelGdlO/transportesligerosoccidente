@@ -624,6 +624,15 @@ describe("CXC desde ingreso timbrado", () => {
       500,
     );
     assert.equal(cxcMontoFiscal({ tarifa: 1000 }), 1120);
+    assert.equal(
+      cxcMontoFiscal({
+        tarifa: 2844.38,
+        conceptos: [
+          { clave_prod_serv: "78101802", cantidad: 1, clave_unidad: "E54", unidad: "Viaje", descripcion: "Flete", valor_unitario: 2844.38, objeto_imp: "02" },
+        ],
+      }),
+      3185.7,
+    );
   });
 
   it("folioCxcTimbrado junta serie y folio", () => {

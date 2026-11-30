@@ -27,7 +27,7 @@ import { parseInvoiceTaxSnapshot } from "./paymentComplement/invoiceTaxSnapshot"
 import { documentoRequiereComplemento } from "./paymentComplement/paymentComplementService";
 import { num } from "../utils/numbers";
 import { addDaysToDateStr, localDateStr } from "../utils/localDates";
-import { computeTripInvoiceTaxes, type InvoiceTaxOpts } from "./pac/sicofi/invoiceTaxes";
+import { computeTripInvoiceTaxes, totalComprobanteCfdi, type InvoiceTaxOpts } from "./pac/sicofi/invoiceTaxes";
 import { tripRouteLabelFromModel } from "./tripRouteLabel";
 import type { TripCfdiConcepto } from "../types/tripCfdiConcepto";
 import {
@@ -1069,16 +1069,19 @@ export function totalCfdiDesdeXml(xml: string | null | undefined): number | null
 
 /** Misma suma que `mapConceptos` arma para el payload de ingreso. */
 function totalDesdeConceptosCfdi(conceptos: TripCfdiConcepto[], taxOpts: InvoiceTaxOpts): number {
-  let total = 0;
+  let subtotal = 0;
+  let traslados = 0;
+  let retenciones = 0;
   for (const line of conceptos) {
     const importe = round2(Number(line.valor_unitario) * Number(line.cantidad || 1));
     const taxes = computeTripInvoiceTaxes(importe, taxOpts);
     const gravado = line.objeto_imp !== "01";
-    const iva = gravado ? taxes.iva : 0;
-    const retencion = gravado ? taxes.retencion : 0;
-    total = round2(total + taxes.subtotal + iva - retencion);
+    subtotal = round2(subtotal + taxes.subtotal);
+    if (!gravado) continue;
+    traslados += taxes.iva;
+    retenciones += taxes.retencion;
   }
-  return total;
+  return totalComprobanteCfdi(subtotal, traslados, retenciones);
 }
 
 /**

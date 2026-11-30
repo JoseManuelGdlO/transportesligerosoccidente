@@ -35,6 +35,18 @@ describe("computeTripInvoiceTaxes", () => {
     assert.equal(t.retencion, 172.704);
     assert.equal(t.traslados[0].Importe, 690.816);
     assert.equal(t.retenciones[0].Importe, 172.704);
-    assert.equal(t.total, 4835.71);
+    // CFDI40119: 4317.60 + round2(690.816) − round2(172.704) = 4317.60 + 690.82 − 172.70
+    assert.equal(t.total, 4835.72);
+  });
+
+  it("arma el total con impuestos ya redondeados a centavos (CFDI40119)", () => {
+    const t = computeTripInvoiceTaxes(2844.38);
+    assert.equal(t.subtotal, 2844.38);
+    assert.equal(t.iva, 455.1008);
+    assert.equal(t.retencion, 113.7752);
+    assert.equal(t.traslados[0].Importe, 455.1008);
+    assert.equal(t.retenciones[0].Importe, 113.7752);
+    // 2844.38 + round2(455.1008) − round2(113.7752) = 2844.38 + 455.10 − 113.78
+    assert.equal(t.total, 3185.7);
   });
 });
