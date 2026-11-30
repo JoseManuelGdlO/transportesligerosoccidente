@@ -30,8 +30,12 @@ function roundTo(n: number, decimals: number): number {
 }
 
 /** Base y total del comprobante: MXN admite 2 decimales. */
-function round2(n: number): number {
+export function roundMonedaCfdi(n: number): number {
   return roundTo(n, 2);
+}
+
+function round2(n: number): number {
+  return roundMonedaCfdi(n);
 }
 
 /** Importe de impuesto por partida: el XML admite hasta 6 decimales (Anexo 20). */

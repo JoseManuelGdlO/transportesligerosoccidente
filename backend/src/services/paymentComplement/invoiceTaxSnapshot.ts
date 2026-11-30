@@ -1,4 +1,5 @@
 import { XMLParser } from "fast-xml-parser";
+import { roundMonedaCfdi } from "../pac/sicofi/invoiceTaxes";
 import type { TaxComponent } from "./taxComponent";
 
 export interface InvoiceFiscalSnapshot {
@@ -10,10 +11,6 @@ export interface InvoiceFiscalSnapshot {
   moneda: string;
   metodoPago?: string;
   taxes: TaxComponent[];
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
 }
 
 function asArray<T>(v: T | T[] | undefined | null): T[] {
@@ -44,8 +41,8 @@ function mergeTax(
   const key = taxKey(tipo, impuesto, tipoFactor, tasaOCuota);
   const existing = map.get(key);
   if (existing) {
-    existing.base = round2(existing.base + base);
-    existing.importe = round2(existing.importe + importe);
+    existing.base += base;
+    existing.importe += importe;
     return;
   }
   map.set(key, {
@@ -53,8 +50,8 @@ function mergeTax(
     impuesto,
     tipoFactor,
     tasaOCuota,
-    base: round2(base),
-    importe: round2(importe),
+    base,
+    importe,
   });
 }
 
@@ -80,7 +77,11 @@ function collectTaxesFromConceptos(comprobante: Record<string, unknown>): TaxCom
     }
   }
 
-  return Array.from(map.values());
+  return Array.from(map.values()).map((tax) => ({
+    ...tax,
+    base: roundMonedaCfdi(tax.base),
+    importe: roundMonedaCfdi(tax.importe),
+  }));
 }
 
 export function parseInvoiceTaxSnapshot(xml: string): InvoiceFiscalSnapshot {

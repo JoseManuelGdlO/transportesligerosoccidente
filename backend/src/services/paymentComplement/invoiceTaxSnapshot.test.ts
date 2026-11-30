@@ -41,4 +41,32 @@ describe("parseInvoiceTaxSnapshot", () => {
     assert.equal(ret?.importe, 400);
     assert.equal(ret?.tasaOCuota, 0.04);
   });
+
+  it("redondea una vez la suma de partidas con la misma tasa", () => {
+    const concepto = `
+    <cfdi:Concepto ClaveProdServ="78101802" Cantidad="1" ClaveUnidad="E54" Descripcion="Flete" ValorUnitario="1.13" Importe="1.13" ObjetoImp="02">
+      <cfdi:Impuestos>
+        <cfdi:Traslados>
+          <cfdi:Traslado Base="1.13" Impuesto="002" TipoFactor="Tasa" TasaOCuota="0.160000" Importe="0.180800"/>
+        </cfdi:Traslados>
+        <cfdi:Retenciones>
+          <cfdi:Retencion Base="1.13" Impuesto="002" TipoFactor="Tasa" TasaOCuota="0.040000" Importe="0.045200"/>
+        </cfdi:Retenciones>
+      </cfdi:Impuestos>
+    </cfdi:Concepto>`;
+    const xml = `<?xml version="1.0"?>
+<cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4" Version="4.0" Fecha="2026-11-30T10:00:00" SubTotal="2.26" Total="2.53" Moneda="MXN" TipoDeComprobante="I" MetodoPago="PPD">
+  <cfdi:Conceptos>${concepto}${concepto}</cfdi:Conceptos>
+  <cfdi:Complemento>
+    <tfd:TimbreFiscalDigital xmlns:tfd="http://www.sat.gob.mx/TimbreFiscalDigital" UUID="AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE" FechaTimbrado="2026-11-30T10:05:00"/>
+  </cfdi:Complemento>
+</cfdi:Comprobante>`;
+    const snap = parseInvoiceTaxSnapshot(xml);
+    const iva = snap.taxes.find((t) => t.tipo === "traslado");
+    const ret = snap.taxes.find((t) => t.tipo === "retencion");
+    assert.equal(iva?.base, 2.26);
+    assert.equal(iva?.importe, 0.36);
+    assert.equal(ret?.base, 2.26);
+    assert.equal(ret?.importe, 0.09);
+  });
 });
