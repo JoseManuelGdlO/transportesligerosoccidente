@@ -924,16 +924,6 @@ interface SheetRow {
   note?: boolean;
 }
 
-function tripUnitLabel(trip: Trip, trucks?: Truck[]): string {
-  if (!trucks?.length) return "-";
-  const truck = trucks.find((item) => item.id === trip.truck_id);
-  if (!truck) return "-";
-  const eco = truck.numero_economico?.trim();
-  const placas = truck.placas?.trim();
-  if (eco && placas) return `${eco} - ${placas}`;
-  return eco || placas || "-";
-}
-
 function sheetMoney(kind: SettlementSheetLineKind, amount: number): string {
   const rounded = roundMoney(amount);
   if (kind === "add") {
@@ -1029,23 +1019,21 @@ function drawSheetBox(
 
 function renderSettlementTrips(state: RenderState): void {
   if (state.data.kind !== "settlement") return;
-  const { summary, driver, trucks } = state.data;
+  const { summary, driver } = state.data;
   const colors = setHeaderColors(state);
   const sorted = sortSettlementTrips(summary.trips);
-  let totalFlete = 0;
   let totalComision = 0;
   let totalKm = 0;
   const body = sorted.map((trip) => {
     const financials = computeTrip(trip, driver);
     const flete = settlementFlete(trip);
-    totalFlete = roundMoney(totalFlete + flete);
     totalComision = roundMoney(totalComision + financials.comision);
     totalKm += financials.km_recorridos;
     return [
       String(trip.folio),
-      tripUnitLabel(trip, trucks),
       formatTripRoute(trip),
-      trip.client_nombre?.trim() || "—",
+      trip.client_nombre?.trim() || "-",
+      tripFacturasLabel(trip) || "-",
       trip.tipo_viaje === "foraneo" ? "Foráneo" : "Local",
       fmtDatePdf(trip.fecha_salida),
       fmtNumber(financials.km_recorridos),
@@ -1062,13 +1050,12 @@ function renderSettlementTrips(state: RenderState): void {
   const footRight = { halign: "right" as const };
   pdfAutoTable(state.doc, {
     startY: state.y,
-    head: [["Folio", "Unidad", "Ruta", "Cliente", "Tipo", "Salida", "Km", "Flete", "Comisión"]],
-    body: body.length > 0 ? body : [["", "", "Sin viajes en el periodo", "", "", "", "", "", ""]],
+    head: [["Folio", "Ruta", "Cliente", "Factura", "Tipo", "Salida", "Km", "Flete", "Comisión"]],
+    body: body.length > 0 ? body : [["", "Sin viajes en el periodo", "", "", "", "", "", "", ""]],
     foot: [[
-      { content: `Total · conteo ${sorted.length}`, colSpan: 5, styles: { halign: "left" } },
-      "",
+      { content: `Total · conteo ${sorted.length}`, colSpan: 6, styles: { halign: "left" } },
       { content: fmtNumber(totalKm), styles: footRight },
-      { content: fmtMXNDecimal(totalFlete), styles: footRight },
+      "",
       { content: fmtMXNDecimal(totalComision), styles: footRight },
     ]],
     styles: { fontSize: 8, cellPadding: 1.2, font: "helvetica" },
@@ -1078,9 +1065,9 @@ function renderSettlementTrips(state: RenderState): void {
     margin: tableMargins(state),
     rowPageBreak: "avoid",
     columnStyles: {
-      0: { cellWidth: 16 },
-      1: { cellWidth: 28 },
-      3: { cellWidth: 36 },
+      0: { cellWidth: 22 },
+      2: { cellWidth: 38 },
+      3: { cellWidth: 22 },
       4: { cellWidth: 18 },
       5: { cellWidth: 20 },
       6: { halign: "right", cellWidth: 14 },

@@ -5,6 +5,7 @@ import {
   buildLiveTripInclusionsFromTrips,
   buildTripInclusionsFromTrips,
   fleteLiquidacionPayload,
+  enrichSnapshotTripRoutes,
   overlayLiveComisionOverrides,
   settlementFlete,
   snapshotToPdfSummary,
@@ -71,6 +72,28 @@ function snapshotWithTrips(
     ...extras,
   };
 }
+
+describe("enrichSnapshotTripRoutes", () => {
+  it("copia el folio de factura del viaje actual cuando el snapshot no lo trae", () => {
+    const stored = trip("a", 1000);
+    stored.client_nombre = "RECAL ACEROS";
+    const live = trip("a", 1000);
+    live.num_factura = "4833";
+    live.cartas_porte = [{
+      id: "carta-1",
+      trip_id: "a",
+      tipo_comprobante: "ingreso",
+      estatus: "timbrada",
+      folio_cfdi: "4833",
+    }];
+
+    const next = enrichSnapshotTripRoutes(snapshotWithTrips([stored]), [live]);
+
+    expect(next.trips[0]?.num_factura).toBe("4833");
+    expect(next.trips[0]?.cartas_porte?.[0]?.folio_cfdi).toBe("4833");
+    expect(next.trips[0]?.client_nombre).toBe("RECAL ACEROS");
+  });
+});
 
 describe("overlayLiveComisionOverrides", () => {
   it("pinta la comisión guardada en el viaje aunque el resumen siga con el cálculo automático", () => {

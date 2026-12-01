@@ -92,6 +92,9 @@ export function enrichSnapshotTripRoutes(
         destino: live.destino || t.destino,
         client_id: live.client_id || t.client_id,
         client_nombre: live.client_nombre || t.client_nombre,
+        num_factura: live.num_factura?.trim() || t.num_factura,
+        carta_porte: live.carta_porte ?? t.carta_porte,
+        cartas_porte: live.cartas_porte?.length ? live.cartas_porte : t.cartas_porte,
       };
     }),
   };

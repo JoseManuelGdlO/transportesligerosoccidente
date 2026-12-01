@@ -87,7 +87,12 @@ describe("buildSettlementPdf hoja de liquidación", () => {
     expect(text).toContain("Neto a pagar");
     expect(text).toContain("Viajes");
     expect(text).toContain("Cliente");
+    expect(text).toContain("Factura");
     expect(text).toContain("Cliente León SA");
+    expect(text).toContain("Cliente Local SA");
+    expect(text).toContain("F-2025-042");
+    expect(text).toContain("$18,500.00");
+    expect(text).not.toContain("$26,700.00");
     expect(text).not.toContain("Prestamo activo");
     expect(text).not.toContain("Llanta sin descuento");
     expect(text).not.toContain("Préstamos");
@@ -153,5 +158,7 @@ describe("buildSettlementPdf hoja de liquidación", () => {
     expect(doc.getNumberOfPages()).toBe(1);
     expect(text).toContain("TLO08-71");
     expect(text).toContain("Total");
+    expect(text).toContain("84BK8P");
+    expect(text).not.toContain("JAL-4521-A");
   });
 });
