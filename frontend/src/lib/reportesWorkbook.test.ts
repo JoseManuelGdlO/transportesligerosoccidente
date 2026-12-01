@@ -5,6 +5,7 @@ import {
   buildReportDownload,
   buildRouteBreakdownDownload,
   periodTitle,
+  sortReportTrips,
 } from "@/lib/reportesWorkbook";
 import type { FuelSummaryRow, MaintenanceReportsSummary, ReportsOverview, ReportsTripRow } from "@/types/tlo";
 
@@ -138,14 +139,15 @@ describe("buildReportDownload", () => {
     expect(ws.getCell("A3").font?.color?.argb).toBe("FFFFFFFF");
     expect(fillArgb(ws.getCell("A3"))).toBe("FF4A4A4A");
     expect(ws.getCell("K3").value).toBe("INGRESO");
-    expect(ws.getCell("A4").value).toBe("V-2");
+    expect(ws.getCell("A4").value).toBe("V-1");
     expect(ws.getCell("B4").value).toBe("02/11/2026");
+    expect(ws.getCell("A5").value).toBe("V-2");
 
     const ingreso = ws.getCell("K4");
-    expect(ingreso.value).toBe(400);
+    expect(ingreso.value).toBe(1000);
     expect(ingreso.numFmt).toBe('"$"#,##0.00;[Red]-"$"#,##0.00;"-"');
 
-    const utilidad = ws.getCell("P4");
+    const utilidad = ws.getCell("P5");
     expect(utilidad.value).toBe(-150);
     expect(utilidad.font?.color?.argb).toBe("FFB91C1C");
 
@@ -232,6 +234,31 @@ describe("buildReportDownload", () => {
     expect(timeline.getCell("C4").value).toBe("Taller, Centro");
     expect(timeline.getCell("E5").value).toBeNull();
     expect(timeline.getCell("F5").value).toBe(800);
+  });
+});
+
+describe("sortReportTrips", () => {
+  it("ordena por folio numérico y deja las fechas vacías al final", () => {
+    const late = trip({
+      folio: "TLO-2",
+      utilidad: 1,
+      margen: 1,
+      fecha_ref: "2026-11-05",
+      fecha_salida: "2026-11-03",
+      fecha_llegada: "2026-11-04",
+    });
+    const early = trip({
+      folio: "TLO-10",
+      utilidad: 1,
+      margen: 1,
+      fecha_ref: "2026-11-01",
+      fecha_salida: "2026-11-01",
+      fecha_llegada: null,
+    });
+    expect(sortReportTrips([early, late], "folio").map((row) => row.folio)).toEqual(["TLO-2", "TLO-10"]);
+    expect(sortReportTrips([late, early], "fecha").map((row) => row.folio)).toEqual(["TLO-10", "TLO-2"]);
+    expect(sortReportTrips([late, early], "salida").map((row) => row.folio)).toEqual(["TLO-10", "TLO-2"]);
+    expect(sortReportTrips([early, late], "llegada").map((row) => row.folio)).toEqual(["TLO-2", "TLO-10"]);
   });
 });
 

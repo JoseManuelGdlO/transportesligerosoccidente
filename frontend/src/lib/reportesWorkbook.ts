@@ -24,6 +24,13 @@ export type ReportTab =
 
 export type RouteTripSort = "margen" | "utilidad" | "utilidad_km";
 
+/** Columna con la que se ordenan los viajes del Excel. El folio numérico desempata. */
+export type ReportTripOrden = "folio" | "fecha" | "salida" | "llegada";
+
+export function reportTabSortsTrips(tab: ReportTab): boolean {
+  return tab === "viajes" || tab === "negativos";
+}
+
 export type ReportDownload =
   | { filename: string; sheets: WorkbookSheet[] }
   | { error: string };
@@ -79,7 +86,43 @@ export function sortRouteTrips<T extends { utilidad: number; km: number; margen:
     if (criterion === "utilidad_km") return tripUtilidadPorKm(t);
     return t.margen;
   };
-  return [...trips].sort((a, b) => score(b) - score(a) || a.folio.localeCompare(b.folio));
+  return [...trips].sort((a, b) => score(b) - score(a) || compareFolio(a.folio, b.folio));
+}
+
+function compareFolio(a: string, b: string): number {
+  return a.localeCompare(b, "es", { numeric: true, sensitivity: "base" });
+}
+
+/** Fechas vacías van al final. El texto ISO `YYYY-MM-DD` ya ordena de la más antigua a la más reciente. */
+function compareFecha(a: string | null | undefined, b: string | null | undefined): number {
+  const left = a?.trim().slice(0, 10) ?? "";
+  const right = b?.trim().slice(0, 10) ?? "";
+  if (!left && !right) return 0;
+  if (!left) return 1;
+  if (!right) return -1;
+  return left.localeCompare(right);
+}
+
+export function sortReportTrips<
+  T extends {
+    folio: string;
+    fecha_salida: string;
+    fecha_llegada?: string | null;
+    fecha_ref?: string;
+  },
+>(trips: readonly T[], orden: ReportTripOrden): T[] {
+  return [...trips].sort((a, b) => {
+    const primary =
+      orden === "folio"
+        ? compareFolio(a.folio, b.folio)
+        : orden === "salida"
+          ? compareFecha(a.fecha_salida, b.fecha_salida)
+          : orden === "llegada"
+            ? compareFecha(a.fecha_llegada, b.fecha_llegada)
+            : compareFecha(a.fecha_ref || a.fecha_salida, b.fecha_ref || b.fecha_salida);
+    if (primary !== 0) return primary;
+    return compareFolio(a.folio, b.folio);
+  });
 }
 
 function splitDate(iso: string): { year: number; month: number; day: number } | null {
@@ -279,8 +322,10 @@ export function buildReportDownload(input: {
   overview: ReportsOverview | null;
   maintenance: MaintenanceReportsSummary | null;
   fuel: FuelSummaryRow[];
+  orden?: ReportTripOrden;
 }): ReportDownload {
   const { tab, range, criterio, overview, maintenance, fuel } = input;
+  const orden = input.orden ?? "folio";
   if (tab === "mantenimientos") {
     if (!maintenance) return { error: "No hay datos para exportar" };
     return { filename: fileName("reportes", range), sheets: maintenanceSheets(range, maintenance) };
@@ -288,8 +333,8 @@ export function buildReportDownload(input: {
   if (!overview) return { error: "No hay datos para exportar" };
   const extra = criterioLabel(criterio);
 
-  if (tab === "viajes") return { filename: fileName("viajes", range), sheets: [viajesSheet(range, overview, extra)] };
-  if (tab === "negativos") return { filename: fileName("reportes", range), sheets: [negativosSheet(range, overview, extra)] };
+  if (tab === "viajes") return { filename: fileName("viajes", range), sheets: [viajesSheet(range, overview, extra, orden)] };
+  if (tab === "negativos") return { filename: fileName("reportes", range), sheets: [negativosSheet(range, overview, extra, orden)] };
   if (tab === "camion") return { filename: fileName("reportes", range), sheets: [camionSheet(range, overview, extra)] };
   if (tab === "mensual") return { filename: fileName("reportes", range), sheets: mensualSheets(range, overview, extra) };
   if (tab === "operador") return { filename: fileName("reportes", range), sheets: [operadorSheet(range, overview, extra)] };
@@ -495,9 +540,9 @@ function resumenSheets(range: Range, overview: ReportsOverview, extra: string): 
   ];
 }
 
-function viajesSheet(range: Range, overview: ReportsOverview, extra: string) {
+function viajesSheet(range: Range, overview: ReportsOverview, extra: string, orden: ReportTripOrden) {
   const { totales, cost_breakdown } = overview;
-  const rows = (overview.by_trip ?? []).map((trip) => tripRow(trip, true));
+  const rows = sortReportTrips(overview.by_trip ?? [], orden).map((trip) => tripRow(trip, true));
   return table({
     name: "Viajes",
     title: "VIAJES",
@@ -521,8 +566,10 @@ function viajesSheet(range: Range, overview: ReportsOverview, extra: string) {
   });
 }
 
-function negativosSheet(range: Range, overview: ReportsOverview, extra: string) {
-  const rows = (overview.negative_trips ?? []).map((trip) => tripRow({ ...trip, fecha_ref: trip.fecha_salida }, false));
+function negativosSheet(range: Range, overview: ReportsOverview, extra: string, orden: ReportTripOrden) {
+  const rows = sortReportTrips(overview.negative_trips ?? [], orden).map((trip) =>
+    tripRow({ ...trip, fecha_ref: trip.fecha_salida }, false),
+  );
   const ingreso = sumOf(rows, "ingreso");
   const utilidad = sumOf(rows, "utilidad");
   return table({

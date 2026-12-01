@@ -8,11 +8,13 @@ import { fmtMXN, fmtNumber, fmtPct, fmtDate, isoDay, startOfWeek, endOfWeek } fr
 import {
   buildReportDownload,
   buildRouteBreakdownDownload,
+  reportTabSortsTrips,
   routeKey,
   sortRouteTrips,
   tripUtilidadPorKm,
   type ReportDownload,
   type ReportTab,
+  type ReportTripOrden,
   type RouteTripSort,
 } from "@/lib/reportesWorkbook";
 import type {
@@ -34,6 +36,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   Download,
   DollarSign,
@@ -200,6 +203,8 @@ export default function Reportes() {
   const [maintenanceLoading, setMaintenanceLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [tripOrden, setTripOrden] = useState<ReportTripOrden>("folio");
   const [activeTab, setActiveTab] = useState<ReportTab>("resumen");
   const [expandedRuta, setExpandedRuta] = useState<string | null>(null);
   const [expandedFuelTruck, setExpandedFuelTruck] = useState<string | null>(null);
@@ -299,6 +304,11 @@ export default function Reportes() {
   };
 
   const handleExport = () => {
+    if (reportTabSortsTrips(activeTab)) {
+      setTripOrden("folio");
+      setExportOpen(true);
+      return;
+    }
     void runDownload(
       buildReportDownload({
         tab: activeTab,
@@ -307,6 +317,21 @@ export default function Reportes() {
         overview,
         maintenance: maintenanceSummary,
         fuel: fuelSummary,
+      }),
+    );
+  };
+
+  const confirmExport = () => {
+    setExportOpen(false);
+    void runDownload(
+      buildReportDownload({
+        tab: activeTab,
+        range,
+        criterio: criterioFecha,
+        overview,
+        maintenance: maintenanceSummary,
+        fuel: fuelSummary,
+        orden: tripOrden,
       }),
     );
   };
@@ -419,6 +444,48 @@ export default function Reportes() {
           </div>
         </CardContent>
       </Card>
+
+      <Dialog open={exportOpen} onOpenChange={setExportOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Exportar Excel</DialogTitle>
+          </DialogHeader>
+          <div>
+            <Label>Ordenar por</Label>
+            <Select value={tripOrden} onValueChange={(v) => setTripOrden(v as ReportTripOrden)}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="folio">Folio</SelectItem>
+                {activeTab === "negativos" ? (
+                  <SelectItem value="salida">Fecha de salida</SelectItem>
+                ) : (
+                  <>
+                    <SelectItem value="fecha">
+                      {criterioFecha === "llegada" ? "Fecha de llegada (cierre)" : "Fecha de salida"}
+                    </SelectItem>
+                    {criterioFecha === "llegada" ? (
+                      <SelectItem value="salida">Fecha de salida</SelectItem>
+                    ) : (
+                      <SelectItem value="llegada">Fecha de llegada</SelectItem>
+                    )}
+                  </>
+                )}
+              </SelectContent>
+            </Select>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExportOpen(false)} disabled={exporting}>
+              Cancelar
+            </Button>
+            <Button onClick={confirmExport} disabled={exporting}>
+              <Download className="h-4 w-4 mr-2" />
+              Exportar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
       {loading && !overview ? (
