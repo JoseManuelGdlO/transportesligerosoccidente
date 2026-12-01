@@ -19,6 +19,9 @@ const CXP_TIPO: Record<AccountDocumentOrigen, string> = {
 
 export type SaldosAlcance = "activos" | "todos" | "pantalla";
 
+/** Columna con la que se ordenan los documentos de cada cliente en el estado de saldos. */
+export type SaldosOrden = "folio" | "expedicion" | "recepcion" | "vencimiento";
+
 export const SALDOS_ALCANCE_LABEL: Record<SaldosAlcance, string> = {
   activos: "ACTIVOS",
   todos: "TODOS",
@@ -127,7 +130,37 @@ export function rowFromAccountDocument(doc: AccountDocument): AccountStatementRo
   };
 }
 
-export function groupSaldos(rows: AccountStatementRow[]): { grupos: SaldosGrupo[]; totales: SaldosTotales } {
+function compareFolio(a: string, b: string): number {
+  return a.localeCompare(b, "es", { numeric: true, sensitivity: "base" });
+}
+
+/** Fechas vacías van al final. El texto ISO `YYYY-MM-DD` ya ordena de la más antigua a la más reciente. */
+function compareFecha(a: string | null | undefined, b: string | null | undefined): number {
+  const left = a?.trim() ?? "";
+  const right = b?.trim() ?? "";
+  if (!left && !right) return 0;
+  if (!left) return 1;
+  if (!right) return -1;
+  return left.localeCompare(right);
+}
+
+export function compareSaldosRows(a: AccountStatementRow, b: AccountStatementRow, orden: SaldosOrden): number {
+  const primary =
+    orden === "folio"
+      ? compareFolio(a.folio, b.folio)
+      : orden === "expedicion"
+        ? compareFecha(a.fecha_emision, b.fecha_emision)
+        : orden === "recepcion"
+          ? compareFecha(a.fecha_ingreso_cobranza, b.fecha_ingreso_cobranza)
+          : compareFecha(a.fecha_vencimiento, b.fecha_vencimiento);
+  if (primary !== 0) return primary;
+  return compareFolio(a.folio, b.folio);
+}
+
+export function groupSaldos(
+  rows: AccountStatementRow[],
+  orden: SaldosOrden = "folio",
+): { grupos: SaldosGrupo[]; totales: SaldosTotales } {
   const map = new Map<string, SaldosGrupo>();
   for (const row of rows) {
     const id = row.entidad_id || `n:${row.entidad_nombre.trim().toLowerCase()}`;
@@ -152,9 +185,7 @@ export function groupSaldos(rows: AccountStatementRow[]): { grupos: SaldosGrupo[
   const grupos = [...map.values()]
     .map((grupo) => ({
       ...grupo,
-      rows: [...grupo.rows].sort(
-        (a, b) => a.fecha_emision.localeCompare(b.fecha_emision) || a.folio.localeCompare(b.folio, "es"),
-      ),
+      rows: [...grupo.rows].sort((a, b) => compareSaldosRows(a, b, orden)),
       neto: round2(grupo.neto),
       pagos: round2(grupo.pagos),
       saldo: round2(grupo.saldo),

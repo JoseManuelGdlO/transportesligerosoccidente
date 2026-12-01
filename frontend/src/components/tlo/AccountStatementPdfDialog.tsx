@@ -15,6 +15,7 @@ import {
   groupSaldos,
   rowFromAccountDocument,
   type SaldosAlcance,
+  type SaldosOrden,
 } from "@/lib/accountStatementPdf";
 import { isoDay } from "@/lib/format";
 import { loadPdfLogoDataUrl } from "@/lib/settlementPdf";
@@ -39,6 +40,7 @@ export function AccountStatementPdfDialog({
 }: AccountStatementPdfDialogProps) {
   const { tenant } = useAuth();
   const [alcance, setAlcance] = useState<SaldosAlcance>("activos");
+  const [orden, setOrden] = useState<SaldosOrden>("folio");
   const [modalidadFilter, setModalidadFilter] = useState("todos");
   const [fechaCorte, setFechaCorte] = useState(() => isoDay(new Date()));
   const [remote, setRemote] = useState<AccountDocument[]>([]);
@@ -49,6 +51,7 @@ export function AccountStatementPdfDialog({
     setSeenOpen(open);
     if (open) {
       setAlcance("activos");
+      setOrden("folio");
       setModalidadFilter("todos");
       setFechaCorte(isoDay(new Date()));
       setRemote([]);
@@ -133,7 +136,7 @@ export function AccountStatementPdfDialog({
       toast.error("No hay documentos para ese criterio");
       return;
     }
-    const { grupos, totales } = groupSaldos(chosen.map(rowFromAccountDocument));
+    const { grupos, totales } = groupSaldos(chosen.map(rowFromAccountDocument), orden);
     const todos = entities.every((e) => selected.has(e.id));
     const pdf = buildAccountStatementPdf({
       titulo: tipo === "cxc" ? "Saldos de Clientes" : "Saldos de Proveedores",
@@ -190,6 +193,20 @@ export function AccountStatementPdfDialog({
               />
             </div>
           ) : null}
+          <div>
+            <Label>Ordenar por</Label>
+            <Select value={orden} onValueChange={(v) => setOrden(v as SaldosOrden)}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="folio">Folio de factura</SelectItem>
+                <SelectItem value="expedicion">Fecha de expedición</SelectItem>
+                <SelectItem value="recepcion">Recepción de documento</SelectItem>
+                <SelectItem value="vencimiento">Fecha de vencimiento</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           <div className="space-y-2">
             <Label>{tipo === "cxc" ? "Clientes" : "Proveedores"}</Label>
             {alcance !== "pantalla" && loading ? (

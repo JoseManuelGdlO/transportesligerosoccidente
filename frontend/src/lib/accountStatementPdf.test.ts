@@ -120,6 +120,52 @@ describe("groupSaldos", () => {
     expect(grupos[1]).toMatchObject({ neto: 545664, pagos: 0, saldo: 545664 });
     expect(totales).toEqual({ neto: 558667.84, pagos: 40, saldo: 558627.84 });
   });
+
+  it("ordena por la columna elegida y deja las fechas vacías al final", () => {
+    const rows = [
+      row({
+        entidad_id: "c:1",
+        entidad_nombre: "RECAL ACEROS",
+        folio: "CP-4847",
+        fecha_emision: "2026-11-05",
+        fecha_ingreso_cobranza: "2026-11-26",
+        fecha_vencimiento: "2026-12-04",
+      }),
+      row({
+        entidad_id: "c:1",
+        entidad_nombre: "RECAL ACEROS",
+        folio: "CP-4742",
+        fecha_emision: "2026-11-11",
+        fecha_ingreso_cobranza: "2026-11-11",
+        fecha_vencimiento: null,
+      }),
+      row({
+        entidad_id: "c:1",
+        entidad_nombre: "RECAL ACEROS",
+        folio: "CP-4519",
+        fecha_emision: "2026-10-21",
+        fecha_ingreso_cobranza: null,
+        fecha_vencimiento: "2026-12-03",
+      }),
+    ];
+
+    expect(groupSaldos(rows).grupos[0].rows.map((r) => r.folio)).toEqual(["CP-4519", "CP-4742", "CP-4847"]);
+    expect(groupSaldos(rows, "expedicion").grupos[0].rows.map((r) => r.folio)).toEqual([
+      "CP-4519",
+      "CP-4847",
+      "CP-4742",
+    ]);
+    expect(groupSaldos(rows, "recepcion").grupos[0].rows.map((r) => r.folio)).toEqual([
+      "CP-4742",
+      "CP-4847",
+      "CP-4519",
+    ]);
+    expect(groupSaldos(rows, "vencimiento").grupos[0].rows.map((r) => r.folio)).toEqual([
+      "CP-4519",
+      "CP-4847",
+      "CP-4742",
+    ]);
+  });
 });
 
 describe("empresaLineasParaSaldos", () => {
