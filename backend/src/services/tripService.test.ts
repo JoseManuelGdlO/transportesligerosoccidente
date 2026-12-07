@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
+import { Op } from "sequelize";
 import {
   AccountDocument,
   AccountDocumentPayment,
@@ -11,7 +12,8 @@ import {
   Truck,
   sequelize,
 } from "../models";
-import { addExpense, addFuel, removeFuel } from "./tripService";
+import { folioLikePattern } from "./folioSeries";
+import { addExpense, addFuel, nextFolio, removeFuel } from "./tripService";
 import {
   compareTripOrder,
   findCascadePredecessorPeer,
@@ -1132,6 +1134,30 @@ describe("addExpense", () => {
       tripFindOne.mock.restore();
       expenseCreate.mock.restore();
       docCreate.mock.restore();
+    }
+  });
+});
+
+describe("nextFolio", () => {
+  it("sigue el prefijo fijo y cuenta los folios de toda la empresa", async () => {
+    const truckFind = mock.method(Truck, "findOne", async () =>
+      ({ numero_economico: "TLO09", prefijo_folio: "TLO04" }) as never,
+    );
+    let where: { tenant_id?: string; truck_id?: string; folio?: Record<symbol, string> } | undefined;
+    const tripFind = mock.method(Trip, "findAll", async (opts: { where: typeof where }) => {
+      where = opts.where;
+      return [{ folio: "TLO04-77" }, { folio: "TLO04-78" }] as never;
+    });
+
+    try {
+      const folio = await nextFolio(tenantId, "truck-tlo04");
+      assert.equal(folio, "TLO04-79");
+      assert.equal(where?.tenant_id, tenantId);
+      assert.equal(where?.truck_id, undefined);
+      assert.equal(where?.folio?.[Op.like], folioLikePattern("TLO04"));
+    } finally {
+      truckFind.mock.restore();
+      tripFind.mock.restore();
     }
   });
 });

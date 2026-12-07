@@ -57,15 +57,14 @@ function escapeRegex(s: string): string {
 
 function mockNextFolio(truckId: string, trucks: Truck[], trips: Trip[]): string {
   const truck = trucks.find((x) => x.id === truckId);
-  const eco = truck?.numero_economico.trim() || "VIAJE";
-  const re = new RegExp(`^${escapeRegex(eco)}-(\\d+)$`);
+  const prefix = truck?.prefijo_folio?.trim() || truck?.numero_economico.trim() || "VIAJE";
+  const re = new RegExp(`^${escapeRegex(prefix)}-(\\d+)$`);
   let maxSeq = 0;
   for (const trip of trips) {
-    if (trip.truck_id !== truckId) continue;
     const m = trip.folio.match(re);
     if (m) maxSeq = Math.max(maxSeq, parseInt(m[1], 10));
   }
-  return `${eco}-${maxSeq + 1}`;
+  return `${prefix}-${maxSeq + 1}`;
 }
 
 export const TloProvider = ({ children }: { children: ReactNode }) => {
@@ -174,9 +173,12 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
       }
       setTrucks((prev) => {
         const i = prev.findIndex((x) => x.id === t.id);
-        if (i === -1) return [...prev, { ...t, id: t.id || uid("t") }];
+        if (i === -1) {
+          const prefijo = t.prefijo_folio?.trim() || t.numero_economico.trim();
+          return [...prev, { ...t, id: t.id || uid("t"), prefijo_folio: prefijo }];
+        }
         const c = [...prev];
-        c[i] = t;
+        c[i] = { ...t, prefijo_folio: prev[i].prefijo_folio || t.numero_economico.trim() };
         return c;
       });
     },

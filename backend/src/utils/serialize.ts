@@ -290,6 +290,7 @@ export function truckToJson(t: Truck): Record<string, unknown> {
   return {
     id: p.id,
     numero_economico: p.numero_economico,
+    prefijo_folio: p.prefijo_folio,
     placas: p.placas,
     folio_tag: p.folio_tag ?? undefined,
     marca: p.marca,

@@ -11,6 +11,7 @@ export class Truck extends Model<InferAttributes<Truck>, InferCreationAttributes
   declare id: CreationOptional<string>;
   declare tenant_id: string;
   declare numero_economico: string;
+  declare prefijo_folio: CreationOptional<string>;
   declare placas: string;
   declare folio_tag: CreationOptional<string | null>;
   declare marca: string;
@@ -37,6 +38,7 @@ export function initTruck(sequelize: Sequelize) {
       id: { type: DataTypes.CHAR(36), primaryKey: true },
       tenant_id: { type: DataTypes.CHAR(36), allowNull: false },
       numero_economico: { type: DataTypes.STRING(64), allowNull: false },
+      prefijo_folio: { type: DataTypes.STRING(64), allowNull: false },
       placas: { type: DataTypes.STRING(32), allowNull: false },
       folio_tag: { type: DataTypes.STRING(64), allowNull: true },
       marca: { type: DataTypes.STRING(128), allowNull: false },

@@ -68,10 +68,13 @@ export const createTruck = asyncHandler(async (req: Request, res: Response) => {
     return;
   }
   const b = parsed.data;
+  const numero = b.numero_economico.trim();
   const t = await Truck.create({
     id: randomUUID(),
     tenant_id: tid(req),
     ...b,
+    numero_economico: numero,
+    prefijo_folio: numero,
     estatus: b.estatus ?? "activo",
   } as never);
   res.status(201).json(truckToJson(t));
@@ -88,7 +91,11 @@ export const updateTruck = asyncHandler(async (req: Request, res: Response) => {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  await t.update(parsed.data as never);
+  const data = { ...parsed.data };
+  if (data.numero_economico !== undefined) {
+    data.numero_economico = data.numero_economico.trim();
+  }
+  await t.update(data as never);
   res.json(truckToJson(t));
 });
 

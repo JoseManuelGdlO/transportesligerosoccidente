@@ -630,6 +630,8 @@ export interface FuelImportPreviewResult {
 export interface Truck {
   id: string;
   numero_economico: string;
+  /** Sello fijo de la serie de folios. No cambia al renombrar el número económico. */
+  prefijo_folio?: string;
   placas: string;
   folio_tag?: string;
   marca: string;

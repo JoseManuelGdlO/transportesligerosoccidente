@@ -287,6 +287,7 @@ export function normalizeTruck(raw: Record<string, unknown>): Truck {
   return {
     id: String(raw.id),
     numero_economico: String(raw.numero_economico ?? ""),
+    prefijo_folio: raw.prefijo_folio != null ? String(raw.prefijo_folio) : undefined,
     placas: String(raw.placas ?? ""),
     folio_tag: raw.folio_tag != null ? String(raw.folio_tag) : undefined,
     marca: String(raw.marca ?? ""),

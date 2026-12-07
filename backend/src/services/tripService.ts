@@ -28,6 +28,7 @@ import {
   type KmInicialCascadePlan,
 } from "./tripSequenceValidation";
 import { findApplicableReset } from "./odometerEpoch";
+import { folioLikePattern, nextSequenceFolio, truckFolioPrefix } from "./folioSeries";
 import { getClosedTripsForLastKm, loadTruckOdometerResets, resolveLastKmForTruck } from "./odometerResetService";
 import type { TripCfdiConcepto } from "../types/tripCfdiConcepto";
 import {
@@ -125,10 +126,6 @@ export async function putCfdiConceptos(
   return getTripOrThrow(tenantId, tripId, true, undefined, true);
 }
 
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 export async function nextFolio(
   tenantId: string,
   truckId: string,
@@ -143,19 +140,19 @@ export async function nextFolio(
     (err as Error & { status?: number }).status = 400;
     throw err;
   }
-  const eco = truck.numero_economico.trim();
+  const prefix = truckFolioPrefix(truck);
   const existing = await Trip.findAll({
-    where: { tenant_id: tenantId, truck_id: truckId },
+    where: {
+      tenant_id: tenantId,
+      folio: { [Op.like]: folioLikePattern(prefix) },
+    },
     attributes: ["folio"],
     transaction: t,
   });
-  const re = new RegExp(`^${escapeRegex(eco)}-(\\d+)$`);
-  let maxSeq = 0;
-  for (const row of existing) {
-    const m = row.folio.match(re);
-    if (m) maxSeq = Math.max(maxSeq, parseInt(m[1], 10));
-  }
-  return `${eco}-${maxSeq + 1}`;
+  return nextSequenceFolio(
+    prefix,
+    existing.map((row) => row.folio),
+  );
 }
 
 export async function getTripOrThrow(
