@@ -747,6 +747,9 @@ export async function patchTrip(
   }
 
   await sequelize.transaction(async (t) => {
+    if (truckChanging) {
+      data.folio = await nextFolio(tenantId, String(patch.truck_id), t);
+    }
     await trip.update(data as never, { transaction: t });
     const updatedForCxc = await getTripOrThrow(tenantId, id, true, t, true);
     await syncCxcPorModalidad(updatedForCxc, t);

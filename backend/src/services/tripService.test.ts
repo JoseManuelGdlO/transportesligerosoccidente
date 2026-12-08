@@ -10,10 +10,11 @@ import {
   FuelTicket,
   Trip,
   Truck,
+  TruckOdometerReset,
   sequelize,
 } from "../models";
 import { folioLikePattern } from "./folioSeries";
-import { addExpense, addFuel, nextFolio, removeFuel } from "./tripService";
+import { addExpense, addFuel, nextFolio, patchTrip, removeFuel } from "./tripService";
 import {
   compareTripOrder,
   findCascadePredecessorPeer,
@@ -1158,6 +1159,114 @@ describe("nextFolio", () => {
     } finally {
       truckFind.mock.restore();
       tripFind.mock.restore();
+    }
+  });
+});
+
+describe("patchTrip folio al cambiar de unidad", () => {
+  it("asigna el siguiente folio de la serie del camión nuevo", async () => {
+    const saved: { folio?: string; truck_id?: string } = {};
+    const trip = {
+      id: tripId,
+      tenant_id: tenantId,
+      folio: "TLO04-78",
+      truck_id: "truck-04",
+      driver_id: "driver-1",
+      client_id: "client-1",
+      fecha_salida: new Date("2026-12-04T21:12:00Z"),
+      fecha_llegada: null,
+      km_inicial: 14073,
+      km_final: null,
+      tarifa: 0,
+      modalidad_cobro: "sin_comision",
+      num_factura: null,
+      comision_override: null,
+      statuses: [{ slug: "en_curso" }],
+      update: async (data: { folio?: string; truck_id?: string }) => {
+        saved.folio = data.folio;
+        saved.truck_id = data.truck_id;
+      },
+    };
+    const tripFindOne = mock.method(Trip, "findOne", async (opts: { where?: { id?: unknown } }) => {
+      if (typeof opts.where?.id === "string") return trip as never;
+      return null;
+    });
+    const tripFindAll = mock.method(Trip, "findAll", async (opts: { where?: { folio?: unknown } }) => {
+      if (opts.where && "folio" in opts.where) return [{ folio: "TLO09-3" }] as never;
+      return [] as never;
+    });
+    const truckFind = mock.method(Truck, "findOne", async () =>
+      ({ numero_economico: "TLO09", prefijo_folio: "TLO09" }) as never,
+    );
+    const resets = mock.method(TruckOdometerReset, "findAll", async () => [] as never);
+    const docs = mock.method(AccountDocument, "findOne", async () => null);
+    const tx = mock.method(
+      sequelize,
+      "transaction",
+      async (fn: (t: { LOCK: { UPDATE: string } }) => Promise<unknown>) =>
+        fn({ LOCK: { UPDATE: "UPDATE" } }),
+    );
+
+    try {
+      await patchTrip(tenantId, tripId, { truck_id: "truck-09" });
+      assert.equal(saved.truck_id, "truck-09");
+      assert.equal(saved.folio, "TLO09-4");
+    } finally {
+      tripFindOne.mock.restore();
+      tripFindAll.mock.restore();
+      truckFind.mock.restore();
+      resets.mock.restore();
+      docs.mock.restore();
+      tx.mock.restore();
+    }
+  });
+
+  it("conserva el folio si la unidad no cambia", async () => {
+    const saved: { folio?: string } = {};
+    const trip = {
+      id: tripId,
+      tenant_id: tenantId,
+      folio: "TLO04-78",
+      truck_id: "truck-04",
+      driver_id: "driver-1",
+      client_id: "client-1",
+      fecha_salida: new Date("2026-12-04T21:12:00Z"),
+      fecha_llegada: null,
+      km_inicial: 14073,
+      km_final: null,
+      tarifa: 0,
+      modalidad_cobro: "sin_comision",
+      num_factura: null,
+      comision_override: null,
+      notas: null,
+      statuses: [{ slug: "en_curso" }],
+      update: async (data: { folio?: string }) => {
+        saved.folio = data.folio;
+      },
+    };
+    const tripFindOne = mock.method(Trip, "findOne", async (opts: { where?: { id?: unknown } }) => {
+      if (typeof opts.where?.id === "string") return trip as never;
+      return null;
+    });
+    const tripFindAll = mock.method(Trip, "findAll", async () => [] as never);
+    const resets = mock.method(TruckOdometerReset, "findAll", async () => [] as never);
+    const docs = mock.method(AccountDocument, "findOne", async () => null);
+    const tx = mock.method(
+      sequelize,
+      "transaction",
+      async (fn: (t: { LOCK: { UPDATE: string } }) => Promise<unknown>) =>
+        fn({ LOCK: { UPDATE: "UPDATE" } }),
+    );
+
+    try {
+      await patchTrip(tenantId, tripId, { notas: "ajuste" });
+      assert.equal(saved.folio, undefined);
+    } finally {
+      tripFindOne.mock.restore();
+      tripFindAll.mock.restore();
+      resets.mock.restore();
+      docs.mock.restore();
+      tx.mock.restore();
     }
   });
 });
