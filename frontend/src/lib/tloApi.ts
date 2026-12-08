@@ -496,6 +496,7 @@ export function normalizeAccountDocument(
       raw.siguiente_parcialidad != null && raw.siguiente_parcialidad !== ""
         ? Number(raw.siguiente_parcialidad)
         : undefined,
+    uuid: raw.uuid != null && String(raw.uuid).trim() ? String(raw.uuid) : undefined,
   };
 }
 
@@ -2034,6 +2035,12 @@ export async function fetchAccountDocuments(params: {
   const res = await apiFetch(`/account-documents?${qs.toString()}`);
   const data = await readJson<unknown[]>(res);
   return data.map((r) => normalizeAccountDocument(r as Record<string, unknown>));
+}
+
+export async function fetchCobranzaReport(tipo: "cxc" | "cxp"): Promise<Record<string, unknown>[]> {
+  const res = await apiFetch(`/account-documents/cobranza-report?tipo=${tipo}`);
+  const data = await readJson<unknown[]>(res);
+  return data.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object");
 }
 
 export async function fetchAccountAging(

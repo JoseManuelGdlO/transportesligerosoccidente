@@ -912,6 +912,8 @@ export interface AccountDocument {
   moneda?: string;
   saldo_sat?: number;
   siguiente_parcialidad?: number;
+  /** UUID de la factura de ingreso, si ya está timbrada. */
+  uuid?: string;
 }
 
 export interface AccountStatementTotals {

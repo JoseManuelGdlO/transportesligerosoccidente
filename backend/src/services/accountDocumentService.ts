@@ -85,6 +85,8 @@ export interface AccountDocumentDto {
   categoria?: string | null;
   unidad?: string | null;
   payments?: AccountPaymentDto[];
+  /** UUID de la factura de ingreso timbrada. */
+  uuid?: string;
 }
 
 export interface StatementTotalsDto {
@@ -227,7 +229,7 @@ export function toDocumentDto(
   doc: AccountDocument,
   payments: AccountDocumentPayment[] = [],
   today = localDateStr(),
-  extras?: { modalidad_cobro?: ModalidadCobro | null },
+  extras?: { modalidad_cobro?: ModalidadCobro | null; uuid?: string | null },
 ): AccountDocumentDto {
   const monto = num(doc.monto_original);
   const abonos = paidTotal(payments);
@@ -266,6 +268,7 @@ export function toDocumentDto(
     categoria: doc.categoria ?? null,
     unidad: doc.unidad ?? null,
     payments: payments.map(toPaymentDto),
+    uuid: extras?.uuid?.trim() || undefined,
   };
 }
 
@@ -306,6 +309,48 @@ async function fiscalUuidMatchIds(
       ]),
     ],
   };
+}
+
+async function uuidFacturaPorDocumento(
+  tenantId: string,
+  docs: AccountDocument[],
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const cartaIds = [...new Set(docs.flatMap((doc) => (doc.carta_porte_id ? [doc.carta_porte_id] : [])))];
+  const tripIds = [...new Set(docs.flatMap((doc) => (doc.trip_id ? [doc.trip_id] : [])))];
+  if (!cartaIds.length && !tripIds.length) return map;
+  const cartas = await CartaPorte.findAll({
+    where: {
+      tenant_id: tenantId,
+      estatus: "timbrada",
+      tipo_comprobante: "ingreso",
+      [Op.or]: [
+        ...(cartaIds.length ? [{ id: { [Op.in]: cartaIds } }] : []),
+        ...(tripIds.length ? [{ trip_id: { [Op.in]: tripIds } }] : []),
+      ],
+    },
+    attributes: ["id", "trip_id", "uuid", "timbrado_at"],
+  });
+  const porId = new Map(cartas.map((carta) => [carta.id, carta] as const));
+  const porViaje = new Map<string, typeof cartas>();
+  for (const carta of cartas) {
+    const list = porViaje.get(carta.trip_id) ?? [];
+    list.push(carta);
+    porViaje.set(carta.trip_id, list);
+  }
+  for (const doc of docs) {
+    const directa = doc.carta_porte_id ? porId.get(doc.carta_porte_id) : undefined;
+    const delViaje = (doc.trip_id ? porViaje.get(doc.trip_id) ?? [] : [])
+      .filter((carta) => carta.uuid?.trim())
+      .sort((a, b) => {
+        const left = a.timbrado_at ? new Date(a.timbrado_at).getTime() : 0;
+        const right = b.timbrado_at ? new Date(b.timbrado_at).getTime() : 0;
+        return right - left;
+      });
+    const uuid = directa?.uuid?.trim() || delViaje[0]?.uuid?.trim();
+    if (uuid) map.set(doc.id, uuid);
+  }
+  return map;
 }
 
 async function loadPaymentsMap(
@@ -384,14 +429,18 @@ export async function listDocuments(
     tenantId,
     rows.map((r) => r.id),
   );
-  const modalidadMap = await modalidadByTripIds(
-    tenantId,
-    rows.map((r) => r.trip_id),
-  );
+  const [modalidadMap, uuidMap] = await Promise.all([
+    modalidadByTripIds(
+      tenantId,
+      rows.map((r) => r.trip_id),
+    ),
+    uuidFacturaPorDocumento(tenantId, rows),
+  ]);
   const today = localDateStr();
   let dtos = rows.map((r) =>
     toDocumentDto(r, paymentsMap.get(r.id) ?? [], today, {
       modalidad_cobro: r.trip_id ? modalidadMap.get(r.trip_id) : undefined,
+      uuid: uuidMap.get(r.id),
     }),
   );
   if (opts.bucket) {

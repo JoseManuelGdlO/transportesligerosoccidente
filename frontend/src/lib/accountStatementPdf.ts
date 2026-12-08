@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import { autoTable, type CellInput } from "jspdf-autotable";
+import type { WorkbookSheet } from "@/lib/exportXlsx";
 import type { AccountDocument, AccountDocumentOrigen } from "@/types/tlo";
 import type { PdfTemplate, PdfTemplatesConfig } from "@/types/pdfTemplate";
 import { tipoDoctoSaldos } from "./modalidadCobro";
@@ -28,7 +29,97 @@ export const SALDOS_ALCANCE_LABEL: Record<SaldosAlcance, string> = {
   pantalla: "FILTRO DE PANTALLA",
 };
 
+export type SaldosColumna =
+  | "tipo"
+  | "folio"
+  | "expedicion"
+  | "recepcion"
+  | "vencimiento"
+  | "atraso"
+  | "neto"
+  | "pagos"
+  | "saldo"
+  | "saldoMn"
+  | "moneda"
+  | "estado"
+  | "fechaPago"
+  | "forma"
+  | "complemento"
+  | "uuid";
+
+export type FiltroColumnaTipo = "texto" | "fechas" | "estado";
+
+export const COLUMNAS_REPORTE: {
+  id: SaldosColumna;
+  label: string;
+  filtro: FiltroColumnaTipo | null;
+  defecto: boolean;
+}[] = [
+  { id: "tipo", label: "Tipo de documento", filtro: null, defecto: true },
+  { id: "folio", label: "Serie folio", filtro: "texto", defecto: true },
+  { id: "expedicion", label: "Fecha de expedición", filtro: "fechas", defecto: true },
+  { id: "recepcion", label: "Recepción de documento", filtro: "fechas", defecto: true },
+  { id: "vencimiento", label: "Fecha de vencimiento", filtro: "fechas", defecto: true },
+  { id: "atraso", label: "Días de atraso", filtro: null, defecto: true },
+  { id: "neto", label: "Neto", filtro: null, defecto: true },
+  { id: "pagos", label: "Pagos", filtro: null, defecto: true },
+  { id: "saldo", label: "Saldo", filtro: null, defecto: true },
+  { id: "saldoMn", label: "Saldo MN", filtro: null, defecto: true },
+  { id: "moneda", label: "Moneda", filtro: null, defecto: true },
+  { id: "estado", label: "Estado", filtro: "estado", defecto: false },
+  { id: "fechaPago", label: "Fecha de pago", filtro: "fechas", defecto: false },
+  { id: "forma", label: "Forma de pago", filtro: "texto", defecto: false },
+  { id: "complemento", label: "Complemento", filtro: "texto", defecto: false },
+  { id: "uuid", label: "UUID", filtro: "texto", defecto: false },
+];
+
+export const COLUMNAS_DEFECTO: SaldosColumna[] = COLUMNAS_REPORTE.filter((col) => col.defecto).map((col) => col.id);
+
+export type SaldosEstatusFiltro = "todos" | "abierta" | "al_dia" | "vencida" | "pagada" | "cancelada";
+
+export interface FiltroColumnas {
+  folio: string;
+  expedicionDesde: string;
+  expedicionHasta: string;
+  recepcionDesde: string;
+  recepcionHasta: string;
+  vencimientoDesde: string;
+  vencimientoHasta: string;
+  estado: SaldosEstatusFiltro;
+  pagoDesde: string;
+  pagoHasta: string;
+  forma: string;
+  complemento: string;
+  uuid: string;
+}
+
+export const FILTRO_COLUMNAS_VACIO: FiltroColumnas = {
+  folio: "",
+  expedicionDesde: "",
+  expedicionHasta: "",
+  recepcionDesde: "",
+  recepcionHasta: "",
+  vencimientoDesde: "",
+  vencimientoHasta: "",
+  estado: "todos",
+  pagoDesde: "",
+  pagoHasta: "",
+  forma: "",
+  complemento: "",
+  uuid: "",
+};
+
+export interface PagoDetalle {
+  fecha: string;
+  monto: number;
+  forma_pago: string;
+  folio_complemento: string;
+  uuid_factura: string;
+  uuid_complemento: string;
+}
+
 export interface AccountStatementRow {
+  document_id?: string;
   entidad_id: string;
   entidad_nombre: string;
   tipo_docto: string;
@@ -39,6 +130,9 @@ export interface AccountStatementRow {
   monto_original: number;
   abonos: number;
   saldo_pendiente: number;
+  estatus?: string;
+  uuid_factura?: string;
+  pagos_detalle?: PagoDetalle[];
 }
 
 export interface SaldosGrupo {
@@ -115,8 +209,35 @@ export function docsConSaldo(docs: AccountDocument[]): AccountDocument[] {
   );
 }
 
+export function coincideEstatusFactura(
+  doc: { estatus: string; estatus_display: string },
+  filtro: SaldosEstatusFiltro,
+): boolean {
+  if (filtro === "todos") return true;
+  if (filtro === "abierta") return doc.estatus === "abierta";
+  if (filtro === "al_dia") return doc.estatus_display === "Al día";
+  if (filtro === "vencida") return doc.estatus_display === "Vencida";
+  if (filtro === "pagada") return doc.estatus === "pagada";
+  return doc.estatus === "cancelada";
+}
+
+/** Sin límites deja pasar cualquier fecha. Una fecha vacía no entra si hay límite. */
+export function enRangoFecha(iso: string | null | undefined, desde: string, hasta: string): boolean {
+  if (!desde && !hasta) return true;
+  const value = (iso ?? "").trim().slice(0, 10);
+  if (!value) return false;
+  if (desde && value < desde) return false;
+  if (hasta && value > hasta) return false;
+  return true;
+}
+
+export function sumaPagos(pagos: PagoDetalle[]): number {
+  return round2(pagos.reduce((acc, pago) => acc + pago.monto, 0));
+}
+
 export function rowFromAccountDocument(doc: AccountDocument): AccountStatementRow {
   return {
+    document_id: doc.id,
     entidad_id: entidadKey(doc),
     entidad_nombre: doc.entidad_nombre,
     tipo_docto: doc.tipo === "cxc" ? tipoDoctoSaldos(doc.modalidad_cobro) : (CXP_TIPO[doc.origen] ?? "DOCUMENTO"),
@@ -124,6 +245,8 @@ export function rowFromAccountDocument(doc: AccountDocument): AccountStatementRo
     fecha_emision: doc.fecha_emision,
     fecha_ingreso_cobranza: doc.fecha_ingreso_cobranza ?? null,
     fecha_vencimiento: doc.fecha_vencimiento ?? null,
+    estatus: doc.estatus_display,
+    uuid_factura: doc.uuid,
     monto_original: doc.monto_original,
     abonos: doc.abonos,
     saldo_pendiente: doc.saldo_pendiente,
@@ -255,16 +378,145 @@ function imageFormat(dataUrl: string): "PNG" | "JPEG" | "WEBP" {
   return "PNG";
 }
 
-function totalesRow(label: string, neto: number, pagos: number, saldo: number): CellInput[] {
+const COLUMNA_LABEL: Record<SaldosColumna, string> = {
+  tipo: "Tipo de Docto.",
+  folio: "Serie Folio",
+  expedicion: "Fecha de Expedición",
+  recepcion: "Recepción de documento",
+  vencimiento: "Fecha de vencimiento",
+  atraso: "Días de atraso",
+  neto: "Neto",
+  pagos: "Pagos",
+  saldo: "Saldo",
+  saldoMn: "Saldo MN",
+  moneda: "Moneda",
+  estado: "Estado",
+  fechaPago: "Fecha de pago",
+  forma: "Forma de pago",
+  complemento: "Complemento",
+  uuid: "UUID",
+};
+
+const COLUMNA_DINERO = new Set<SaldosColumna>(["neto", "pagos", "saldo", "saldoMn"]);
+
+const ORDEN_COLUMNAS: SaldosColumna[] = COLUMNAS_REPORTE.map((col) => col.id);
+
+export function columnasVisibles(activas: SaldosColumna[] = COLUMNAS_DEFECTO): SaldosColumna[] {
+  const elegidas = new Set(activas);
+  return ORDEN_COLUMNAS.filter((col) => elegidas.has(col));
+}
+
+const COLUMNAS_PAGO = new Set<SaldosColumna>(["fechaPago", "forma", "complemento", "uuid"]);
+
+export function muestraPagos(columnas: SaldosColumna[]): boolean {
+  return columnas.some((col) => COLUMNAS_PAGO.has(col));
+}
+
+function valorFactura(row: AccountStatementRow, col: SaldosColumna, fechaCorte: string): string {
+  switch (col) {
+    case "tipo":
+      return row.tipo_docto;
+    case "folio":
+      return row.folio;
+    case "expedicion":
+      return fmtPdfDate(row.fecha_emision);
+    case "recepcion":
+      return fmtPdfDate(row.fecha_ingreso_cobranza);
+    case "vencimiento":
+      return fmtPdfDate(row.fecha_vencimiento);
+    case "atraso":
+      return String(diasAtraso(row.fecha_vencimiento, fechaCorte));
+    case "neto":
+      return fmtAmount(row.monto_original);
+    case "pagos":
+      return fmtAmount(row.abonos);
+    case "saldo":
+    case "saldoMn":
+      return fmtAmount(row.saldo_pendiente);
+    case "moneda":
+      return "MN";
+    case "estado":
+      return row.estatus || "-";
+    case "uuid":
+      return row.uuid_factura || "-";
+    case "fechaPago":
+    case "forma":
+    case "complemento":
+      return "-";
+    default:
+      return "";
+  }
+}
+
+function valorPago(pago: PagoDetalle, col: SaldosColumna, folio: string): string {
+  switch (col) {
+    case "tipo":
+      return "PAGO";
+    case "folio":
+      return folio;
+    case "pagos":
+      return fmtAmount(pago.monto);
+    case "fechaPago":
+      return fmtPdfDate(pago.fecha);
+    case "forma":
+      return pago.forma_pago || "-";
+    case "complemento":
+      return pago.folio_complemento || "-";
+    case "uuid":
+      return pago.uuid_factura || pago.uuid_complemento || "-";
+    case "estado":
+      return "";
+    default:
+      return "";
+  }
+}
+
+function valorCombinado(
+  row: AccountStatementRow,
+  pago: PagoDetalle | null,
+  col: SaldosColumna,
+  fechaCorte: string,
+): string {
+  if (!pago) return valorFactura(row, col, fechaCorte);
+  if (col === "pagos") return fmtAmount(pago.monto);
+  if (COLUMNAS_PAGO.has(col)) return valorPago(pago, col, row.folio);
+  if (col === "uuid") return pago.uuid_factura || pago.uuid_complemento || row.uuid_factura || "-";
+  return valorFactura(row, col, fechaCorte);
+}
+
+export function filasDocumento(
+  row: AccountStatementRow,
+  columnas: SaldosColumna[],
+  fechaCorte: string,
+): string[][] {
+  const pagos = row.pagos_detalle ?? [];
+  if (muestraPagos(columnas) && pagos.length > 0) {
+    return pagos.map((pago) => columnas.map((col) => valorCombinado(row, pago, col, fechaCorte)));
+  }
+  return [columnas.map((col) => valorCombinado(row, null, col, fechaCorte))];
+}
+
+function totalesRow(
+  cols: SaldosColumna[],
+  label: string,
+  neto: number,
+  pagos: number,
+  saldo: number,
+): CellInput[] {
   const amount = { fontStyle: "bold" as const, halign: "right" as const };
-  return [
-    { content: label, colSpan: 6, styles: { fontStyle: "bold", halign: "right" } },
-    { content: fmtAmount(neto), styles: amount },
-    { content: fmtAmount(pagos), styles: amount },
-    { content: fmtAmount(saldo), styles: amount },
-    { content: fmtAmount(saldo), styles: amount },
-    "",
-  ];
+  const firstMoney = cols.findIndex((col) => COLUMNA_DINERO.has(col));
+  const span = firstMoney === -1 ? cols.length : firstMoney;
+  const cells: CellInput[] = [];
+  if (span > 0) {
+    cells.push({ content: label, colSpan: span, styles: { fontStyle: "bold", halign: "right" } });
+  }
+  for (const col of cols.slice(Math.max(span, 0))) {
+    if (col === "neto") cells.push({ content: fmtAmount(neto), styles: amount });
+    else if (col === "pagos") cells.push({ content: fmtAmount(pagos), styles: amount });
+    else if (col === "saldo" || col === "saldoMn") cells.push({ content: fmtAmount(saldo), styles: amount });
+    else cells.push("");
+  }
+  return cells;
 }
 
 export function buildAccountStatementPdf(opts: {
@@ -278,6 +530,8 @@ export function buildAccountStatementPdf(opts: {
   logoDataUrl?: string | null;
   grupos: SaldosGrupo[];
   totales: SaldosTotales;
+  columnas?: SaldosColumna[];
+  notas?: string[];
   generadoEn?: Date;
 }): jsPDF {
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "letter" });
@@ -321,55 +575,44 @@ export function buildAccountStatementPdf(opts: {
   rightY += filtroLines.length * 4;
   doc.text(`Fecha: ${fmtPdfDate(opts.fechaCorte)}`, pageW - margin, rightY, { align: "right" });
   rightY += 4;
+  for (const nota of opts.notas ?? []) {
+    const notaLines = doc.splitTextToSize(pdfSafeText(nota), pageW * 0.42);
+    doc.text(notaLines, pageW - margin, rightY, { align: "right" });
+    rightY += notaLines.length * 4;
+  }
 
   const startY = Math.max(companyBottom, rightY) + 3;
+  const cols = columnasVisibles(opts.columnas);
 
   const body: CellInput[][] = [];
   for (const grupo of opts.grupos) {
     body.push([
       {
         content: grupo.nombre,
-        colSpan: 11,
+        colSpan: cols.length,
         styles: { fontStyle: "bold", fillColor: [255, 255, 255], textColor: [33, 37, 41] },
       },
     ]);
     for (const row of grupo.rows) {
-      body.push([
-        row.tipo_docto,
-        row.folio,
-        fmtPdfDate(row.fecha_emision),
-        fmtPdfDate(row.fecha_ingreso_cobranza),
-        fmtPdfDate(row.fecha_vencimiento),
-        String(diasAtraso(row.fecha_vencimiento, opts.fechaCorte)),
-        fmtAmount(row.monto_original),
-        fmtAmount(row.abonos),
-        fmtAmount(row.saldo_pendiente),
-        fmtAmount(row.saldo_pendiente),
-        "MN",
-      ]);
+      for (const fila of filasDocumento(row, cols, opts.fechaCorte)) {
+        body.push(fila);
+      }
     }
-    body.push(totalesRow("Totales por cliente:", grupo.neto, grupo.pagos, grupo.saldo));
+    body.push(totalesRow(cols, "Totales por cliente:", grupo.neto, grupo.pagos, grupo.saldo));
   }
-  body.push(totalesRow("Totales del reporte:", opts.totales.neto, opts.totales.pagos, opts.totales.saldo));
+  body.push(totalesRow(cols, "Totales del reporte:", opts.totales.neto, opts.totales.pagos, opts.totales.saldo));
+
+  const columnStyles: Record<number, { halign: "right" }> = {};
+  cols.forEach((col, index) => {
+    if (COLUMNA_DINERO.has(col) || col === "atraso") columnStyles[index] = { halign: "right" };
+  });
 
   autoTable(doc, {
     startY,
     margin: { left: margin, right: margin, bottom: 16, top: 12 },
     theme: "plain",
     showHead: "everyPage",
-    head: [[
-      "Tipo de Docto.",
-      "Serie Folio",
-      "Fecha de Expedición",
-      "Recepción de documento",
-      "Fecha de vencimiento",
-      "Días de atraso",
-      "Neto",
-      "Pagos",
-      "Saldo",
-      "Saldo MN",
-      "Moneda",
-    ]],
+    head: [cols.map((col) => COLUMNA_LABEL[col])],
     body,
     styles: { fontSize: 7, cellPadding: 1.1, font: "helvetica", textColor: [33, 37, 41], lineWidth: 0 },
     headStyles: {
@@ -380,13 +623,7 @@ export function buildAccountStatementPdf(opts: {
       lineWidth: { bottom: 0.3 },
       lineColor: [33, 37, 41],
     },
-    columnStyles: {
-      5: { halign: "right" },
-      6: { halign: "right" },
-      7: { halign: "right" },
-      8: { halign: "right" },
-      9: { halign: "right" },
-    },
+    columnStyles,
     didParseCell: (hookData) => {
       hookData.cell.text = hookData.cell.text.map((line) => pdfSafeText(String(line)));
     },
@@ -407,4 +644,73 @@ export function buildAccountStatementPdf(opts: {
   }
 
   return doc;
+}
+
+export function statementWorkbook(opts: {
+  titulo: string;
+  subtitle?: string;
+  grupos: SaldosGrupo[];
+  totales: SaldosTotales;
+  fechaCorte: string;
+  columnas?: SaldosColumna[];
+}): WorkbookSheet {
+  const cols = columnasVisibles(opts.columnas);
+  const columns = [
+    { key: "cliente", header: "Cliente", kind: "text" as const, width: 28, total: "none" as const },
+    ...cols.map((col) => ({
+      key: col,
+      header: COLUMNA_LABEL[col],
+      kind: (COLUMNA_DINERO.has(col) ? "money" : "text") as "money" | "text",
+      width: col === "uuid" || col === "forma" ? 36 : 18,
+      total: "none" as const,
+    })),
+  ];
+  const rows: Record<string, string | number | null>[] = [];
+  for (const grupo of opts.grupos) {
+    for (const row of grupo.rows) {
+      const pagos = muestraPagos(cols) ? (row.pagos_detalle ?? []) : [];
+      const fuentes = pagos.length > 0 ? pagos : [null];
+      for (const pago of fuentes) {
+        const record: Record<string, string | number | null> = { cliente: grupo.nombre };
+        for (const col of cols) {
+          const texto = valorCombinado(row, pago, col, opts.fechaCorte);
+          record[col] = valorExcel(col, texto, row, pago);
+        }
+        rows.push(record);
+      }
+    }
+  }
+  return {
+    type: "table",
+    name: "Saldos",
+    title: opts.titulo,
+    subtitle: opts.subtitle,
+    totals: {
+      label: "TOTALES",
+      values: {
+        cliente: "TOTALES",
+        neto: cols.includes("neto") ? opts.totales.neto : null,
+        pagos: cols.includes("pagos") ? opts.totales.pagos : null,
+        saldo: cols.includes("saldo") ? opts.totales.saldo : null,
+        saldoMn: cols.includes("saldoMn") ? opts.totales.saldo : null,
+      },
+    },
+    columns,
+    rows,
+  };
+}
+
+function valorExcel(
+  col: SaldosColumna,
+  texto: string,
+  factura: AccountStatementRow | null,
+  pago: PagoDetalle | null,
+): string | number | null {
+  if (COLUMNA_DINERO.has(col)) {
+    if (!factura) return null;
+    if (col === "pagos") return pago ? pago.monto : factura.abonos;
+    if (col === "neto") return factura.monto_original;
+    return factura.saldo_pendiente;
+  }
+  return texto || null;
 }

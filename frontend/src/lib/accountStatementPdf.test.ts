@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { jsPDF } from "jspdf";
 import {
   buildAccountStatementPdf,
+  columnasVisibles,
+  coincideEstatusFactura,
   diasAtraso,
   empresaLineasParaSaldos,
+  enRangoFecha,
   groupSaldos,
   rowFromAccountDocument,
   type AccountStatementRow,
@@ -232,5 +235,98 @@ describe("buildAccountStatementPdf", () => {
     expect(text).toContain("Fecha: 01/10/2026");
     expect(text).toContain("-20");
     expect(doc.getNumberOfPages()).toBeGreaterThan(0);
+  });
+
+  it("el detalle de lo pagado agrega fecha, complemento y uuid en el mismo reporte", () => {
+    const { grupos, totales } = groupSaldos([
+      row({
+        entidad_id: "c:1",
+        entidad_nombre: "ACEROS",
+        folio: "FAC-10",
+        monto_original: 1000,
+        abonos: 400,
+        saldo_pendiente: 600,
+        pagos_detalle: [
+          {
+            fecha: "2026-04-02",
+            monto: 400,
+            forma_pago: "03 - Transferencia",
+            folio_complemento: "P-15",
+            uuid_factura: "UUID-10",
+            uuid_complemento: "UUID-PAGO",
+          },
+        ],
+      }),
+    ]);
+    const doc = buildAccountStatementPdf({
+      titulo: "Saldos de Clientes",
+      fechaCorte: "2026-10-01",
+      alcanceLabel: "TODOS",
+      entidadEtiqueta: "CLIENTE",
+      seleccionLabel: null,
+      empresaLineas: ["GOCAL"],
+      grupos,
+      totales,
+      columnas: [
+        "tipo",
+        "folio",
+        "expedicion",
+        "neto",
+        "pagos",
+        "saldo",
+        "fechaPago",
+        "forma",
+        "complemento",
+        "uuid",
+      ],
+    });
+    const text = pdfText(doc);
+    expect(text).toContain("P-15");
+    expect(text).toContain("UUID-10");
+    expect(text).toContain("02/04/2026");
+    expect(text).toContain("Saldo");
+  });
+
+  it("sin lo pagado no imprime la columna Pagos", () => {
+    const { grupos, totales } = groupSaldos([
+      row({
+        entidad_id: "c:1",
+        entidad_nombre: "ACEROS",
+        folio: "FAC-10",
+        monto_original: 1000,
+        abonos: 400,
+        saldo_pendiente: 600,
+      }),
+    ]);
+    const doc = buildAccountStatementPdf({
+      titulo: "Saldos de Clientes",
+      fechaCorte: "2026-10-01",
+      alcanceLabel: "TODOS",
+      entidadEtiqueta: "CLIENTE",
+      seleccionLabel: null,
+      empresaLineas: ["GOCAL"],
+      grupos,
+      totales,
+      columnas: ["tipo", "folio", "neto", "saldo"],
+    });
+    expect(pdfText(doc)).not.toContain("Pagos");
+    expect(columnasVisibles(["tipo", "folio", "neto", "saldo"])).not.toContain("pagos");
+  });
+});
+
+describe("filtros del estado de saldos", () => {
+  it("el estado abierta incluye al día y vencida", () => {
+    expect(coincideEstatusFactura({ estatus: "abierta", estatus_display: "Al día" }, "abierta")).toBe(true);
+    expect(coincideEstatusFactura({ estatus: "abierta", estatus_display: "Vencida" }, "abierta")).toBe(true);
+    expect(coincideEstatusFactura({ estatus: "pagada", estatus_display: "Pagada" }, "abierta")).toBe(false);
+    expect(coincideEstatusFactura({ estatus: "abierta", estatus_display: "Vencida" }, "vencida")).toBe(true);
+    expect(coincideEstatusFactura({ estatus: "abierta", estatus_display: "Al día" }, "al_dia")).toBe(true);
+    expect(coincideEstatusFactura({ estatus: "abierta", estatus_display: "Al día" }, "vencida")).toBe(false);
+  });
+
+  it("el rango de fechas es inclusivo y vacío no filtra", () => {
+    expect(enRangoFecha("2026-04-02", "2026-04-01", "2026-04-02")).toBe(true);
+    expect(enRangoFecha("2026-04-03", "2026-04-01", "2026-04-02")).toBe(false);
+    expect(enRangoFecha("2026-01-01", "", "")).toBe(true);
   });
 });

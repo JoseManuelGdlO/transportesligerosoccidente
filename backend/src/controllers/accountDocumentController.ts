@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Request, Response } from "express";
 import { asyncHandler } from "../utils/asyncHandler";
 import * as accountDocumentService from "../services/accountDocumentService";
+import { listCobranzaReport } from "../services/cobranzaReport";
 import type { AccountPaymentDto } from "../services/accountDocumentService";
 import {
   cancelledComplementsForDocument,
@@ -97,6 +98,16 @@ export const listAccountDocuments = asyncHandler(async (req: Request, res: Respo
     desde: typeof req.query.desde === "string" ? req.query.desde : undefined,
     hasta: typeof req.query.hasta === "string" ? req.query.hasta : undefined,
   });
+  res.json(rows);
+});
+
+export const getCobranzaReport = asyncHandler(async (req: Request, res: Response) => {
+  const tipo = req.query.tipo === "cxp" ? "cxp" : req.query.tipo === "cxc" ? "cxc" : null;
+  if (!tipo) {
+    res.status(400).json({ error: "Tipo inválido" });
+    return;
+  }
+  const rows = await listCobranzaReport(tid(req), tipo);
   res.json(rows);
 });
 
