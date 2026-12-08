@@ -30,6 +30,12 @@ import { montoCobroDefault, complementoExtraBody, correoComplementoBody, MENSAJE
 import { planPagoLista } from "@/lib/pagoLista";
 import { slicePage } from "@/lib/tableFilters";
 import { AccountStatementPdfDialog } from "@/components/tlo/AccountStatementPdfDialog";
+import { AccountClassificationDialog } from "@/components/tlo/AccountClassificationDialog";
+import {
+  ClasificacionCuentaFields,
+  clasificacionesParaGuardar,
+  seleccionClasificacion,
+} from "@/components/tlo/ClasificacionCuentaFields";
 import { ComplementoCorreoFields, ComplementoPagoCampos } from "@/components/tlo/ComplementoCorreoFields";
 import { ConceptosEditor } from "@/components/tlo/ConceptosEditor";
 import { ClientCombobox } from "@/components/tlo/ClientCombobox";
@@ -55,6 +61,7 @@ import {
   fetchAccountDocument,
   assignFechaCobranzaApi,
   fetchAccountDocuments,
+  fetchAccountClassifications,
   fetchSuppliers,
   patchAccountDocumentApi,
   retryPaymentComplementApi,
@@ -66,6 +73,7 @@ import type {
   AccountDocumentTipo,
   AgingBucket,
   AgingSummary,
+  AccountClassVariable,
   Supplier,
 } from "@/types/tlo";
 import { tipoDoctoSaldos } from "@/lib/modalidadCobro";
@@ -170,6 +178,11 @@ const CATEGORIA_LABEL: Record<string, string> = {
   otros: "Otros",
 };
 
+function clasificacionBody(catalogo: AccountClassVariable[], seleccion: Record<string, string>) {
+  const clasificaciones = clasificacionesParaGuardar(catalogo, seleccion);
+  return clasificaciones.length ? { clasificaciones } : {};
+}
+
 export default function Cuentas() {
   const { hasPermission } = useAuth();
   const { clients, trucks } = useTlo();
@@ -203,6 +216,10 @@ export default function Cuentas() {
   const [loading, setLoading] = useState(canView);
   const [syncing, setSyncing] = useState(false);
   const [pdfOpen, setPdfOpen] = useState(false);
+  const [classOpen, setClassOpen] = useState(false);
+  const [catalogo, setCatalogo] = useState<AccountClassVariable[]>([]);
+  const [createClases, setCreateClases] = useState<Record<string, string>>({});
+  const [editClases, setEditClases] = useState<Record<string, string>>({});
 
   const [createOpen, setCreateOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -303,6 +320,7 @@ export default function Cuentas() {
       client_id: d.client_id ?? "",
       supplier_id: d.supplier_id ?? "",
     });
+    setEditClases(seleccionClasificacion(catalogo, d.clasificaciones));
     setEditConceptos(d.conceptos);
   };
 
@@ -416,6 +434,18 @@ export default function Cuentas() {
   }, [load]);
 
   useEffect(() => {
+    if (!canView) return;
+    void fetchAccountClassifications()
+      .then(setCatalogo)
+      .catch(() => setCatalogo([]));
+  }, [canView]);
+
+  useEffect(() => {
+    if (!selected) return;
+    setEditClases(seleccionClasificacion(catalogo, selected.clasificaciones));
+  }, [catalogo, selected]);
+
+  useEffect(() => {
     if (tipo === "cxp") {
       void fetchSuppliers()
         .then(setSuppliers)
@@ -467,6 +497,7 @@ export default function Cuentas() {
       unidad: "",
     });
     setCreateConceptos([emptyConcepto()]);
+    setCreateClases({});
     setCreateOpen(true);
   };
 
@@ -495,6 +526,7 @@ export default function Cuentas() {
         plazo_credito_dias: form.plazo_credito_dias === "" ? null : Number(form.plazo_credito_dias),
         categoria: form.categoria || null,
         unidad: form.unidad.trim() || null,
+        ...clasificacionBody(catalogo, createClases),
       });
       toast.success("Documento registrado");
       setCreateOpen(false);
@@ -1034,6 +1066,9 @@ export default function Cuentas() {
             </Button>
             {canManage && (
               <>
+                <Button variant="outline" size="sm" onClick={() => setClassOpen(true)}>
+                  Clasificación
+                </Button>
                 <Button
                   variant="outline"
                   size="sm"
@@ -1573,6 +1608,13 @@ export default function Cuentas() {
               </div>
             </div>
             <ConceptosEditor value={createConceptos} onChange={setCreateConceptos} />
+            <ClasificacionCuentaFields
+              catalogo={catalogo}
+              seleccion={createClases}
+              onChange={setCreateClases}
+              asignadas={[]}
+              editable
+            />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}>
@@ -1694,6 +1736,13 @@ export default function Cuentas() {
                     </div>
                   </div>
                   <ConceptosEditor value={editConceptos} onChange={setEditConceptos} />
+                  <ClasificacionCuentaFields
+                    catalogo={catalogo}
+                    seleccion={editClases}
+                    onChange={setEditClases}
+                    asignadas={selected.clasificaciones ?? []}
+                    editable
+                  />
                   <div className="flex gap-4 text-xs text-muted-foreground">
                     <p>Saldo: {fmtMXNDecimal(selected.saldo_pendiente)}</p>
                     <p>Abonos: {fmtMXNDecimal(selected.abonos)}</p>
@@ -1744,6 +1793,15 @@ export default function Cuentas() {
                         <span>{fmtMXNDecimal(c.precio)}</span>
                       </p>
                     ))}
+                  </div>
+                  <div className="col-span-2">
+                    <ClasificacionCuentaFields
+                      catalogo={catalogo}
+                      seleccion={{}}
+                      onChange={() => undefined}
+                      asignadas={selected.clasificaciones ?? []}
+                      editable={false}
+                    />
                   </div>
                 </div>
               )}
@@ -1952,6 +2010,7 @@ export default function Cuentas() {
                         client_id: selected.tipo === "cxc" ? editForm.client_id || null : undefined,
                         supplier_id:
                           selected.tipo === "cxp" ? editForm.supplier_id || null : undefined,
+                        ...clasificacionBody(catalogo, editClases),
                       });
                       const full = await fetchAccountDocument(selected.id).catch(() => updated);
                       setSelected(full);
@@ -2531,6 +2590,15 @@ export default function Cuentas() {
         onOpenChange={setPdfOpen}
         tipo={tipo}
         listedDocs={listedDocs}
+      />
+      <AccountClassificationDialog
+        open={classOpen}
+        onOpenChange={setClassOpen}
+        onChanged={() => {
+          void fetchAccountClassifications()
+            .then(setCatalogo)
+            .catch(() => undefined);
+        }}
       />
     </div>
   );

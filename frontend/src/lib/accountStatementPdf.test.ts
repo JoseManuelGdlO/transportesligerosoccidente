@@ -8,7 +8,11 @@ import {
   empresaLineasParaSaldos,
   enRangoFecha,
   groupSaldos,
+  filasDocumento,
+  filtrarPorClasificacion,
+  filtrosClasificacionActivos,
   rowFromAccountDocument,
+  statementWorkbook,
   type AccountStatementRow,
 } from "./accountStatementPdf";
 import type { AccountDocument } from "@/types/tlo";
@@ -328,5 +332,118 @@ describe("filtros del estado de saldos", () => {
     expect(enRangoFecha("2026-04-02", "2026-04-01", "2026-04-02")).toBe(true);
     expect(enRangoFecha("2026-04-03", "2026-04-01", "2026-04-02")).toBe(false);
     expect(enRangoFecha("2026-01-01", "", "")).toBe(true);
+  });
+});
+
+describe("clasificación en el estado de saldos", () => {
+  const banco = { variable_id: "var-banco", valor_id: "val-bbva", valor_nombre: "BBVA" };
+  const desvio = { variable_id: "var-desvio", valor_id: "val-si", valor_nombre: "Sí" };
+
+  function doc(
+    id: string,
+    clases: { variable_id: string; valor_id: string; valor_nombre: string }[],
+  ) {
+    return cxc({
+      id,
+      folio: id,
+      clasificaciones: clases.map((row) => ({
+        ...row,
+        variable_nombre: row.variable_id,
+        variable_estatus: "activo" as const,
+        valor_estatus: "activo" as const,
+      })),
+    });
+  }
+
+  const bbva = doc("bbva", [banco, desvio]);
+  const sinBanco = doc("sin-banco", [desvio]);
+  const otro = doc("otro", [
+    { variable_id: "var-banco", valor_id: "val-bajio", valor_nombre: "Bajío" },
+    desvio,
+  ]);
+
+  it("combina dos variables y Todos no quita cuentas", () => {
+    const ambos = filtrarPorClasificacion([bbva, sinBanco, otro], [
+      { variableId: "var-banco", valorId: "val-bbva" },
+      { variableId: "var-desvio", valorId: "val-si" },
+    ]);
+    expect(ambos.map((row) => row.id)).toEqual(["bbva"]);
+
+    const soloDesvio = filtrarPorClasificacion([bbva, sinBanco, otro], [
+      { variableId: "var-desvio", valorId: "val-si" },
+    ]);
+    expect(soloDesvio.map((row) => row.id)).toEqual(["bbva", "sin-banco", "otro"]);
+  });
+
+  it("filtrar BBVA deja fuera a la cuenta sin valor y sin filtro la celda queda vacía", () => {
+    const filtradas = filtrarPorClasificacion([bbva, sinBanco], [
+      { variableId: "var-banco", valorId: "val-bbva" },
+    ]);
+    expect(filtradas.map((row) => row.id)).toEqual(["bbva"]);
+
+    const columna = [{ variableId: "var-banco", label: "Cuenta bancaria" }];
+    const conValor = filasDocumento(rowFromAccountDocument(bbva), ["folio"], "2026-10-01", columna);
+    const sinValor = filasDocumento(rowFromAccountDocument(sinBanco), ["folio"], "2026-10-01", columna);
+    expect(conValor[0]?.at(-1)).toBe("BBVA");
+    expect(sinValor[0]?.at(-1)).toBe("");
+  });
+
+  it("ignora el filtro de una columna destildada", () => {
+    expect(
+      filtrosClasificacionActivos([
+        { variableId: "var-banco", label: "Cuenta bancaria", visible: false, valorId: "val-bbva" },
+        { variableId: "var-desvio", label: "Desvío", visible: true, valorId: null },
+        { variableId: "var-unidad", label: "Unidad", visible: true, valorId: "val-1" },
+      ]),
+    ).toEqual([{ variableId: "var-unidad", valorId: "val-1" }]);
+  });
+
+  it("PDF y Excel imprimen la columna encendida y la omiten apagada", () => {
+    const { grupos, totales } = groupSaldos([
+      rowFromAccountDocument(bbva),
+    ]);
+    const comun = {
+      titulo: "Saldos de Clientes" as const,
+      fechaCorte: "2026-10-01",
+      alcanceLabel: "ACTIVOS",
+      entidadEtiqueta: "CLIENTE" as const,
+      seleccionLabel: null,
+      empresaLineas: ["GOCAL"],
+      grupos,
+      totales,
+      columnas: ["folio" as const],
+      notas: ["Cuenta bancaria: BBVA"],
+    };
+    const encendida = [{ variableId: "var-banco", label: "Cuenta bancaria" }];
+    const pdfOn = buildAccountStatementPdf({ ...comun, clasificacion: encendida });
+    const textoOn = pdfText(pdfOn);
+    expect(textoOn).toContain("Cuenta bancaria");
+    expect(textoOn).toContain("BBVA");
+    expect(textoOn).toContain("Cuenta bancaria: BBVA");
+
+    const pdfOff = buildAccountStatementPdf({ ...comun, notas: [], clasificacion: [] });
+    expect(pdfText(pdfOff)).not.toContain("Cuenta bancaria");
+
+    const excelOn = statementWorkbook({
+      titulo: comun.titulo,
+      subtitle: "Fecha de corte: 01/10/2026. Cuenta bancaria: BBVA",
+      grupos,
+      totales,
+      fechaCorte: comun.fechaCorte,
+      columnas: comun.columnas,
+      clasificacion: encendida,
+    });
+    const excelOff = statementWorkbook({
+      titulo: comun.titulo,
+      grupos,
+      totales,
+      fechaCorte: comun.fechaCorte,
+      columnas: comun.columnas,
+    });
+    if (excelOn.type !== "table" || excelOff.type !== "table") throw new Error("se esperaba una hoja de tabla");
+    expect(excelOn.columns.map((col) => col.header)).toContain("Cuenta bancaria");
+    expect(excelOn.rows[0]?.["clase_var-banco"]).toBe("BBVA");
+    expect(excelOn.subtitle).toContain("Cuenta bancaria: BBVA");
+    expect(excelOff.columns.map((col) => col.header)).not.toContain("Cuenta bancaria");
   });
 });

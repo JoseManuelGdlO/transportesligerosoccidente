@@ -877,6 +877,31 @@ export interface DocumentConcepto {
   precio: number;
 }
 
+export type AccountClassEstatus = "activo" | "inactivo";
+
+export interface AccountClassValue {
+  id: string;
+  nombre: string;
+  descripcion: string | null;
+  estatus: AccountClassEstatus;
+}
+
+export interface AccountClassVariable {
+  id: string;
+  nombre: string;
+  estatus: AccountClassEstatus;
+  valores: AccountClassValue[];
+}
+
+export interface AccountClassification {
+  variable_id: string;
+  valor_id: string;
+  variable_nombre: string;
+  valor_nombre: string;
+  variable_estatus: AccountClassEstatus;
+  valor_estatus: AccountClassEstatus;
+}
+
 export interface AccountDocument {
   id: string;
   tipo: AccountDocumentTipo;
@@ -914,6 +939,7 @@ export interface AccountDocument {
   siguiente_parcialidad?: number;
   /** UUID de la factura de ingreso, si ya está timbrada. */
   uuid?: string;
+  clasificaciones?: AccountClassification[];
 }
 
 export interface AccountStatementTotals {

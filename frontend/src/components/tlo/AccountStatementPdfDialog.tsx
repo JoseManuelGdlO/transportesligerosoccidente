@@ -28,12 +28,15 @@ import {
   entidadKey,
   fmtPdfDate,
   groupSaldos,
+  filtrarPorClasificacion,
+  filtrosClasificacionActivos,
   rowFromAccountDocument,
   statementWorkbook,
   sumaPagos,
   type FiltroColumnas,
   type PagoDetalle,
   type SaldosAlcance,
+  type ColumnaClasificacion,
   type SaldosColumna,
   type SaldosEstatusFiltro,
   type SaldosOrden,
@@ -44,8 +47,8 @@ import { isoDay } from "@/lib/format";
 import { loadPdfLogoDataUrl } from "@/lib/settlementPdf";
 import { ModalidadCobroSelect } from "@/components/tlo/ModalidadCobroSelect";
 import { parseModalidadCobro } from "@/lib/modalidadCobro";
-import { fetchAccountDocuments, fetchCobranzaReport } from "@/lib/tloApi";
-import type { AccountDocument, AccountDocumentTipo } from "@/types/tlo";
+import { fetchAccountClassifications, fetchAccountDocuments, fetchCobranzaReport } from "@/lib/tloApi";
+import type { AccountClassVariable, AccountDocument, AccountDocumentTipo } from "@/types/tlo";
 import { toast } from "sonner";
 
 interface AccountStatementPdfDialogProps {
@@ -124,6 +127,8 @@ export function AccountStatementPdfDialog({
   const [fechaCorte, setFechaCorte] = useState(() => isoDay(new Date()));
   const [columnas, setColumnas] = useState<SaldosColumna[]>(COLUMNAS_DEFECTO);
   const [filtro, setFiltro] = useState<FiltroColumnas>(FILTRO_COLUMNAS_VACIO);
+  const [catalogo, setCatalogo] = useState<AccountClassVariable[]>([]);
+  const [clases, setClases] = useState<ColumnaClasificacion[]>([]);
   const [remote, setRemote] = useState<AccountDocument[]>([]);
   const [pagos, setPagos] = useState<CobranzaRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -155,6 +160,40 @@ export function AccountStatementPdfDialog({
     void loadPdfLogoDataUrl("settlement").then((url) => {
       if (!cancelled) setLogoDataUrl(url);
     });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void fetchAccountClassifications()
+      .then((rows) => {
+        if (cancelled) return;
+        const activas = rows
+          .filter((variable) => variable.estatus !== "inactivo")
+          .sort((a, b) => a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" }));
+        setCatalogo(rows);
+        setClases((prev) =>
+          activas.map((variable) => {
+            const anterior = prev.find((col) => col.variableId === variable.id);
+            const visible = anterior?.visible ?? false;
+            return {
+              variableId: variable.id,
+              label: variable.nombre,
+              visible,
+              valorId: visible ? (anterior?.valorId ?? null) : null,
+            };
+          }),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCatalogo([]);
+          setClases([]);
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -231,8 +270,9 @@ export function AccountStatementPdfDialog({
     docs = docs.filter((doc) =>
       enRangoFecha(doc.fecha_vencimiento, filtro.vencimientoDesde, filtro.vencimientoHasta),
     );
+    docs = filtrarPorClasificacion(docs, filtrosClasificacionActivos(clases));
     return docs;
-  }, [alcance, source, tipo, modalidadFilter, columnas, filtro]);
+  }, [alcance, source, tipo, modalidadFilter, columnas, filtro, clases]);
 
   const entities = useMemo(() => {
     const map = new Map<string, string>();
@@ -245,7 +285,10 @@ export function AccountStatementPdfDialog({
       .sort((a, b) => a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" }));
   }, [pool]);
 
-  const selectionKey = `${alcance}\0${filtro.estado}\0${filtro.expedicionDesde}\0${filtro.expedicionHasta}\0${filtro.recepcionDesde}\0${filtro.recepcionHasta}\0${filtro.vencimientoDesde}\0${filtro.vencimientoHasta}\0${entities.map((e) => e.id).join("\0")}`;
+  const classKey = filtrosClasificacionActivos(clases)
+    .map((item) => `${item.variableId}=${item.valorId}`)
+    .join("|");
+  const selectionKey = `${alcance}\0${filtro.estado}\0${filtro.expedicionDesde}\0${filtro.expedicionHasta}\0${filtro.recepcionDesde}\0${filtro.recepcionHasta}\0${filtro.vencimientoDesde}\0${filtro.vencimientoHasta}\0${classKey}\0${entities.map((e) => e.id).join("\0")}`;
   const [appliedKey, setAppliedKey] = useState(selectionKey);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   if (appliedKey !== selectionKey) {
@@ -274,7 +317,7 @@ export function AccountStatementPdfDialog({
       toast.error("La fecha inicial no puede ser posterior a la final");
       return null;
     }
-    if (columnas.length === 0) {
+    if (columnas.length === 0 && !clases.some((col) => col.visible)) {
       toast.error("Elige al menos una columna");
       return null;
     }
@@ -348,9 +391,17 @@ export function AccountStatementPdfDialog({
     if (vencimiento) notas.push(`Vencimiento: ${vencimiento}`);
     if (pagado) notas.push(`Pago: ${pagado}`);
     if (filtro.estado !== "todos") notas.push(`Estado: ${ESTATUS_LABEL[filtro.estado]}`);
+    for (const item of filtrosClasificacionActivos(clases)) {
+      const variable = catalogo.find((row) => row.id === item.variableId);
+      const valor = variable?.valores.find((row) => row.id === item.valorId);
+      if (variable && valor) notas.push(`${variable.nombre}: ${valor.nombre}`);
+    }
     const titulo = tipo === "cxc" ? "Saldos de Clientes" : "Saldos de Proveedores";
     const empresaLineas = empresaLineasParaSaldos(tenant?.pdf_config, tenant?.nombre ?? "");
-    return { grupos, totales, todos, notas, titulo, empresaLineas };
+    const clasificacion = clases
+      .filter((col) => col.visible)
+      .map((col) => ({ variableId: col.variableId, label: col.label }));
+    return { grupos, totales, todos, notas, titulo, empresaLineas, clasificacion };
   };
 
   const generar = () => {
@@ -369,6 +420,7 @@ export function AccountStatementPdfDialog({
       grupos: armado.grupos,
       totales: armado.totales,
       columnas,
+      clasificacion: armado.clasificacion,
       notas: armado.notas,
     });
     const prefix = tipo === "cxc" ? "saldos-clientes" : "saldos-proveedores";
@@ -389,12 +441,27 @@ export function AccountStatementPdfDialog({
         totales: armado.totales,
         fechaCorte,
         columnas,
+        clasificacion: armado.clasificacion,
       }),
     ])
       .catch((e) => {
         toast.error(e instanceof Error ? e.message : "No se pudo exportar el Excel");
       })
       .finally(() => setExporting(false));
+  };
+
+  const opcionesClasificacion = (variableId: string) => {
+    const variable = catalogo.find((row) => row.id === variableId);
+    if (!variable) return [];
+    const inactivosAsignados = new Set<string>();
+    for (const doc of source) {
+      for (const row of doc.clasificaciones ?? []) {
+        if (row.variable_id === variableId && row.valor_estatus === "inactivo") inactivosAsignados.add(row.valor_id);
+      }
+    }
+    return variable.valores
+      .filter((valor) => valor.estatus !== "inactivo" || inactivosAsignados.has(valor.id))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" }));
   };
 
   const listo = (alcance === "pantalla" || !loading) && !esperaPagos && !filtroMal && entities.length > 0;
@@ -593,6 +660,59 @@ export function AccountStatementPdfDialog({
                     </div>
                   </div>
                 ))}
+                {clases.length > 0 ? (
+                  <div className="space-y-2">
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Clasificación</p>
+                    <div className="grid gap-2 rounded-md border p-3">
+                      {clases.map((col) => (
+                        <div key={col.variableId} className="flex flex-wrap items-center gap-2 text-sm">
+                          <label className="flex cursor-pointer items-center gap-2">
+                            <Checkbox
+                              checked={col.visible}
+                              onCheckedChange={(value) => {
+                                const visible = value === true;
+                                setClases((prev) =>
+                                  prev.map((item) =>
+                                    item.variableId === col.variableId
+                                      ? { ...item, visible, valorId: visible ? item.valorId : null }
+                                      : item,
+                                  ),
+                                );
+                              }}
+                            />
+                            {col.label}
+                          </label>
+                          {col.visible ? (
+                            <Select
+                              value={col.valorId ?? "__todos__"}
+                              onValueChange={(value) => {
+                                setClases((prev) =>
+                                  prev.map((item) =>
+                                    item.variableId === col.variableId
+                                      ? { ...item, valorId: value === "__todos__" ? null : value }
+                                      : item,
+                                  ),
+                                );
+                              }}
+                            >
+                              <SelectTrigger className="h-8 w-52">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="__todos__">Todos</SelectItem>
+                                {opcionesClasificacion(col.variableId).map((valor) => (
+                                  <SelectItem key={valor.id} value={valor.id}>
+                                    {valor.estatus === "inactivo" ? `${valor.nombre} (inactivo)` : valor.nombre}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
               </div>
             </Seccion>
           </div>

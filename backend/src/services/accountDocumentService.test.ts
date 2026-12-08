@@ -1,7 +1,20 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it, mock } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { Op } from "sequelize";
-import { AccountDocument, AccountDocumentPayment, CartaPorte, CfdiPago, CfdiPagoDocumento, Client, Supplier, Trip, Truck } from "../models";
+import {
+  AccountClassValue,
+  AccountClassVariable,
+  AccountDocument,
+  AccountDocumentClassification,
+  AccountDocumentPayment,
+  CartaPorte,
+  CfdiPago,
+  CfdiPagoDocumento,
+  Client,
+  Supplier,
+  Trip,
+  Truck,
+} from "../models";
 import type { FuelLoad } from "../models/FuelLoad";
 import type { FuelTicket } from "../models/FuelTicket";
 import type { Expense } from "../models/Expense";
@@ -22,6 +35,8 @@ import {
   totalCfdiDesdeXml,
   folioCxcTimbrado,
   listDocuments,
+  createDocument,
+  updateDocument,
   viajeSyncOmiteMontoYFolio,
   cobranzaAsignada,
   nextDueDate,
@@ -37,6 +52,10 @@ import {
 import type { AccountDocument as AccountDocumentModel } from "../models/AccountDocument";
 import type { AccountDocumentPayment as AccountDocumentPaymentModel } from "../models/AccountDocumentPayment";
 import type { MaintenanceRecord } from "../models/MaintenanceRecord";
+
+beforeEach(() => {
+  mock.method(AccountDocumentClassification, "findAll", async () => [] as never);
+});
 
 function stubDoc(
   overrides: Partial<{
@@ -1248,5 +1267,187 @@ describe("búsqueda de cuentas por UUID", () => {
     )?.[Op.in];
 
     assert.deepEqual(ids, ["doc-suelto"]);
+  });
+});
+
+describe("clasificación en la cuenta", () => {
+  afterEach(() => {
+    mock.restoreAll();
+  });
+
+  function docEditable() {
+    const doc = {
+      id: "doc-1",
+      tenant_id: "t1",
+      tipo: "cxc" as const,
+      origen: "manual" as const,
+      estatus: "abierta" as const,
+      client_id: null,
+      supplier_id: null,
+      entidad_nombre: "Cliente",
+      folio: "F-1",
+      concepto: "Servicio",
+      conceptos: [{ descripcion: "Servicio", precio: 100 }],
+      fecha_emision: "2026-01-01",
+      fecha_ingreso_cobranza: null,
+      plazo_credito_dias: null,
+      fecha_vencimiento: null,
+      monto_original: "100",
+      trip_id: null,
+      carta_porte_id: null,
+      update: async (data: Record<string, unknown>) => {
+        Object.assign(doc, data);
+      },
+      reload: async () => doc,
+    };
+    return doc;
+  }
+
+  it("asigna dos variables al crear la cuenta", async () => {
+    mock.method(AccountDocument, "create", async (values: Record<string, unknown>) => values);
+    mock.method(AccountClassVariable, "findOne", async (opts: { where: { id: string } }) =>
+      opts.where.id === "var-banco" || opts.where.id === "var-desvio"
+        ? { id: opts.where.id, estatus: "activo" }
+        : null,
+    );
+    mock.method(AccountClassValue, "findOne", async (opts: { where: { id: string; variable_id: string } }) => {
+      const ok =
+        (opts.where.id === "val-bbva" && opts.where.variable_id === "var-banco") ||
+        (opts.where.id === "val-si" && opts.where.variable_id === "var-desvio");
+      return ok ? { id: opts.where.id, estatus: "activo" } : null;
+    });
+    mock.method(AccountDocumentClassification, "findOne", async () => null);
+    const created: Array<Record<string, unknown>> = [];
+    mock.method(AccountDocumentClassification, "create", async (values: Record<string, unknown>) => {
+      created.push(values);
+      return values;
+    });
+    mock.method(AccountDocumentClassification, "findAll", async () => [
+      {
+        account_document_id: created[0]?.account_document_id,
+        variable_id: "var-banco",
+        value_id: "val-bbva",
+        variable: { nombre: "Cuenta bancaria", estatus: "activo" },
+        valor: { nombre: "BBVA", estatus: "activo" },
+      },
+      {
+        account_document_id: created[0]?.account_document_id,
+        variable_id: "var-desvio",
+        value_id: "val-si",
+        variable: { nombre: "Desvío", estatus: "activo" },
+        valor: { nombre: "Sí", estatus: "activo" },
+      },
+    ] as never);
+
+    const dto = await createDocument("t1", {
+      tipo: "cxc",
+      entidad_nombre: "Cliente",
+      folio: "F-1",
+      concepto: "Servicio",
+      fecha_emision: "2026-01-01",
+      monto_original: 100,
+      clasificaciones: [
+        { variable_id: "var-banco", valor_id: "val-bbva" },
+        { variable_id: "var-desvio", valor_id: "val-si" },
+      ],
+    });
+
+    assert.equal(created.length, 2);
+    assert.deepEqual(
+      created.map((row) => row.variable_id),
+      ["var-banco", "var-desvio"],
+    );
+    assert.equal(dto.clasificaciones.length, 2);
+  });
+
+  it("quita una variable con valor nulo y un patch sin el arreglo no la toca", async () => {
+    const doc = docEditable();
+    mock.method(AccountDocument, "findOne", async () => doc as never);
+    mock.method(AccountDocumentPayment, "findAll", async () => [] as never);
+    mock.method(AccountClassVariable, "findOne", async () => ({ id: "var-banco", estatus: "activo" }));
+    let destroyed = false;
+    mock.method(AccountDocumentClassification, "findOne", async () => ({
+      value_id: "val-bbva",
+      destroy: async () => {
+        destroyed = true;
+      },
+    }) as never);
+    mock.method(AccountDocumentClassification, "findAll", async () => [] as never);
+
+    await updateDocument("t1", "doc-1", {
+      clasificaciones: [{ variable_id: "var-banco", valor_id: null }],
+    });
+    assert.equal(destroyed, true);
+
+    destroyed = false;
+    let lookups = 0;
+    mock.method(AccountClassVariable, "findOne", async () => {
+      lookups += 1;
+      return null;
+    });
+    await updateDocument("t1", "doc-1", { folio: "F-2" });
+    assert.equal(lookups, 0);
+    assert.equal(destroyed, false);
+    assert.equal(doc.folio, "F-2");
+  });
+
+  it("adjunta las clasificaciones del listado con una sola consulta", async () => {
+    mock.method(AccountDocumentPayment, "findAll", async () => [] as never);
+    mock.method(AccountDocument, "findAll", async () => [
+      {
+        id: "doc-1",
+        tipo: "cxp",
+        entidad_nombre: "Proveedor",
+        folio: "P-1",
+        concepto: "Refacción",
+        conceptos: null,
+        fecha_emision: "2026-01-01",
+        fecha_ingreso_cobranza: null,
+        plazo_credito_dias: null,
+        fecha_vencimiento: null,
+        monto_original: "80",
+        estatus: "abierta",
+        origen: "manual",
+        trip_id: null,
+        carta_porte_id: null,
+      },
+      {
+        id: "doc-2",
+        tipo: "cxp",
+        entidad_nombre: "Otro",
+        folio: "P-2",
+        concepto: "Hospedaje",
+        conceptos: null,
+        fecha_emision: "2026-01-02",
+        fecha_ingreso_cobranza: null,
+        plazo_credito_dias: null,
+        fecha_vencimiento: null,
+        monto_original: "40",
+        estatus: "abierta",
+        origen: "manual",
+        trip_id: null,
+        carta_porte_id: null,
+      },
+    ] as never);
+    let calls = 0;
+    mock.method(AccountDocumentClassification, "findAll", async (opts: { where: { account_document_id: { [Op.in]?: string[] } } }) => {
+      calls += 1;
+      assert.deepEqual(opts.where.account_document_id[Op.in], ["doc-1", "doc-2"]);
+      return [
+        {
+          account_document_id: "doc-1",
+          variable_id: "var-banco",
+          value_id: "val-bbva",
+          variable: { nombre: "Cuenta bancaria", estatus: "activo" },
+          valor: { nombre: "BBVA México", estatus: "activo" },
+        },
+      ] as never;
+    });
+
+    const rows = await listDocuments("t1", { tipo: "cxp" });
+
+    assert.equal(calls, 1);
+    assert.equal(rows[0]?.clasificaciones[0]?.valor_nombre, "BBVA México");
+    assert.deepEqual(rows[1]?.clasificaciones, []);
   });
 });

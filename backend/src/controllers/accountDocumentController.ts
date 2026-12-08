@@ -39,6 +39,14 @@ const createSchema = z
     monto_original: z.number().positive().optional(),
     categoria: categoriaSchema.optional().nullable(),
     unidad: z.string().trim().max(64).optional().nullable(),
+    clasificaciones: z
+      .array(
+        z.object({
+          variable_id: z.string().uuid(),
+          valor_id: z.string().uuid().nullable(),
+        }),
+      )
+      .optional(),
   })
   .superRefine((data, ctx) => {
     if (data.conceptos?.length) return;
@@ -66,6 +74,14 @@ const patchSchema = z.object({
   client_id: z.string().uuid().optional().nullable(),
   supplier_id: z.string().uuid().optional().nullable(),
   entidad_nombre: z.string().optional(),
+  clasificaciones: z
+    .array(
+      z.object({
+        variable_id: z.string().uuid(),
+        valor_id: z.string().uuid().nullable(),
+      }),
+    )
+    .optional(),
 });
 
 const paymentSchema = z.object({

@@ -44,6 +44,10 @@ import type {
   AccountItemType,
   DriverAccountItem,
   DriverAccountSummary,
+  AccountClassVariable,
+  AccountClassValue,
+  AccountClassification,
+  AccountClassEstatus,
 } from "@/types/tlo";
 import {
   SYSTEM_STATUS_CERRADO,
@@ -497,6 +501,51 @@ export function normalizeAccountDocument(
         ? Number(raw.siguiente_parcialidad)
         : undefined,
     uuid: raw.uuid != null && String(raw.uuid).trim() ? String(raw.uuid) : undefined,
+    clasificaciones: normalizeClasificaciones(raw.clasificaciones),
+  };
+}
+
+function classEstatus(value: unknown): AccountClassEstatus {
+  return value === "inactivo" ? "inactivo" : "activo";
+}
+
+function normalizeClasificaciones(raw: unknown): AccountClassification[] {
+  if (!Array.isArray(raw)) return [];
+  const rows: AccountClassification[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    if (row.variable_id == null || row.valor_id == null) continue;
+    rows.push({
+      variable_id: String(row.variable_id),
+      valor_id: String(row.valor_id),
+      variable_nombre: String(row.variable_nombre ?? ""),
+      valor_nombre: String(row.valor_nombre ?? ""),
+      variable_estatus: classEstatus(row.variable_estatus),
+      valor_estatus: classEstatus(row.valor_estatus),
+    });
+  }
+  return rows;
+}
+
+function normalizeClassValue(raw: Record<string, unknown>): AccountClassValue {
+  return {
+    id: String(raw.id),
+    nombre: String(raw.nombre ?? ""),
+    descripcion: raw.descripcion != null && String(raw.descripcion).trim() ? String(raw.descripcion) : null,
+    estatus: classEstatus(raw.estatus),
+  };
+}
+
+function normalizeClassVariable(raw: Record<string, unknown>): AccountClassVariable {
+  const valores = Array.isArray(raw.valores) ? raw.valores : [];
+  return {
+    id: String(raw.id),
+    nombre: String(raw.nombre ?? ""),
+    estatus: classEstatus(raw.estatus),
+    valores: valores
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+      .map((item) => normalizeClassValue(item)),
   };
 }
 
@@ -2035,6 +2084,65 @@ export async function fetchAccountDocuments(params: {
   const res = await apiFetch(`/account-documents?${qs.toString()}`);
   const data = await readJson<unknown[]>(res);
   return data.map((r) => normalizeAccountDocument(r as Record<string, unknown>));
+}
+
+export async function fetchAccountClassifications(): Promise<AccountClassVariable[]> {
+  const res = await apiFetch("/account-classifications");
+  const data = await readJson<unknown[]>(res);
+  return data
+    .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object")
+    .map((row) => normalizeClassVariable(row));
+}
+
+export async function createAccountClassVariable(nombre: string): Promise<AccountClassVariable> {
+  const res = await apiFetch("/account-classifications/variables", {
+    method: "POST",
+    body: JSON.stringify({ nombre }),
+  });
+  return normalizeClassVariable(await readJson(res));
+}
+
+export async function patchAccountClassVariable(
+  id: string,
+  body: { nombre?: string; estatus?: AccountClassEstatus },
+): Promise<AccountClassVariable> {
+  const res = await apiFetch(`/account-classifications/variables/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+  return normalizeClassVariable(await readJson(res));
+}
+
+export async function deleteAccountClassVariable(id: string): Promise<void> {
+  const res = await apiFetch(`/account-classifications/variables/${id}`, { method: "DELETE" });
+  await readJson(res);
+}
+
+export async function createAccountClassValue(
+  variableId: string,
+  body: { nombre: string; descripcion?: string | null },
+): Promise<AccountClassValue> {
+  const res = await apiFetch(`/account-classifications/variables/${variableId}/values`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  return normalizeClassValue(await readJson(res));
+}
+
+export async function patchAccountClassValue(
+  id: string,
+  body: { nombre?: string; descripcion?: string | null; estatus?: AccountClassEstatus },
+): Promise<AccountClassValue> {
+  const res = await apiFetch(`/account-classifications/values/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+  return normalizeClassValue(await readJson(res));
+}
+
+export async function deleteAccountClassValue(id: string): Promise<void> {
+  const res = await apiFetch(`/account-classifications/values/${id}`, { method: "DELETE" });
+  await readJson(res);
 }
 
 export async function fetchCobranzaReport(tipo: "cxc" | "cxp"): Promise<Record<string, unknown>[]> {

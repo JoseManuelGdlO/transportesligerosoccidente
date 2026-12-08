@@ -40,6 +40,12 @@ import {
   validateConceptos,
   type DocumentConcepto,
 } from "../types/documentConcepto";
+import {
+  applyClassifications,
+  loadClassificationsMap,
+  type ClassificationAssignment,
+  type DocumentClassificationDto,
+} from "./accountClassificationService";
 
 export type AgingBucket = "corriente" | "1-30" | "31-60" | "90+";
 export type DisplayEstatus = "Al día" | "Vencida" | "Pagada" | "Cancelada";
@@ -87,6 +93,7 @@ export interface AccountDocumentDto {
   payments?: AccountPaymentDto[];
   /** UUID de la factura de ingreso timbrada. */
   uuid?: string;
+  clasificaciones: DocumentClassificationDto[];
 }
 
 export interface StatementTotalsDto {
@@ -229,7 +236,11 @@ export function toDocumentDto(
   doc: AccountDocument,
   payments: AccountDocumentPayment[] = [],
   today = localDateStr(),
-  extras?: { modalidad_cobro?: ModalidadCobro | null; uuid?: string | null },
+  extras?: {
+    modalidad_cobro?: ModalidadCobro | null;
+    uuid?: string | null;
+    clasificaciones?: DocumentClassificationDto[];
+  },
 ): AccountDocumentDto {
   const monto = num(doc.monto_original);
   const abonos = paidTotal(payments);
@@ -269,6 +280,7 @@ export function toDocumentDto(
     unidad: doc.unidad ?? null,
     payments: payments.map(toPaymentDto),
     uuid: extras?.uuid?.trim() || undefined,
+    clasificaciones: extras?.clasificaciones ?? [],
   };
 }
 
@@ -429,18 +441,21 @@ export async function listDocuments(
     tenantId,
     rows.map((r) => r.id),
   );
-  const [modalidadMap, uuidMap] = await Promise.all([
+  const docIds = rows.map((r) => r.id);
+  const [modalidadMap, uuidMap, classMap] = await Promise.all([
     modalidadByTripIds(
       tenantId,
       rows.map((r) => r.trip_id),
     ),
     uuidFacturaPorDocumento(tenantId, rows),
+    loadClassificationsMap(tenantId, docIds),
   ]);
   const today = localDateStr();
   let dtos = rows.map((r) =>
     toDocumentDto(r, paymentsMap.get(r.id) ?? [], today, {
       modalidad_cobro: r.trip_id ? modalidadMap.get(r.trip_id) : undefined,
       uuid: uuidMap.get(r.id),
+      clasificaciones: classMap.get(r.id) ?? [],
     }),
   );
   if (opts.bucket) {
@@ -462,9 +477,13 @@ export async function getDocument(
       ["created_at", "ASC"],
     ],
   });
-  const modalidadMap = await modalidadByTripIds(tenantId, [doc.trip_id]);
+  const [modalidadMap, classMap] = await Promise.all([
+    modalidadByTripIds(tenantId, [doc.trip_id]),
+    loadClassificationsMap(tenantId, [id]),
+  ]);
   return toDocumentDto(doc, payments, localDateStr(), {
     modalidad_cobro: doc.trip_id ? modalidadMap.get(doc.trip_id) : undefined,
+    clasificaciones: classMap.get(id) ?? [],
   });
 }
 
@@ -541,6 +560,7 @@ export interface CreateDocumentInput {
   expense_id?: string | null;
   categoria?: string | null;
   unidad?: string | null;
+  clasificaciones?: ClassificationAssignment[];
 }
 
 async function resolveEntityName(
@@ -629,7 +649,15 @@ export async function createDocument(
     } as never,
     { transaction: t },
   );
-  return toDocumentDto(row, []);
+  if (input.clasificaciones) {
+    await applyClassifications(tenantId, row.id, input.clasificaciones, t);
+  }
+  const classMap = input.clasificaciones
+    ? await loadClassificationsMap(tenantId, [row.id], t)
+    : new Map<string, DocumentClassificationDto[]>();
+  return toDocumentDto(row, [], localDateStr(), {
+    clasificaciones: classMap.get(row.id) ?? [],
+  });
 }
 
 export async function updateDocument(
@@ -647,6 +675,7 @@ export async function updateDocument(
     client_id: string | null;
     supplier_id: string | null;
     entidad_nombre: string;
+    clasificaciones: ClassificationAssignment[];
   }>,
 ): Promise<AccountDocumentDto> {
   const doc = await AccountDocument.findOne({ where: { id, tenant_id: tenantId } });
@@ -756,6 +785,9 @@ export async function updateDocument(
     if (data.monto_original !== undefined) syncPatch.monto_original = num(data.monto_original);
   }
   await syncDocumentToSource(doc, syncPatch);
+  if (patch.clasificaciones !== undefined) {
+    await applyClassifications(tenantId, id, patch.clasificaciones);
+  }
   return getDocument(tenantId, id);
 }
 

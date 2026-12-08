@@ -109,6 +109,44 @@ export const FILTRO_COLUMNAS_VACIO: FiltroColumnas = {
   uuid: "",
 };
 
+export interface ColumnaClasificacion {
+  variableId: string;
+  label: string;
+  visible: boolean;
+  /** Null es «Todos»: no acota. */
+  valorId: string | null;
+}
+
+export interface FiltroClasificacion {
+  variableId: string;
+  valorId: string;
+}
+
+export interface ColumnaClasificacionVisible {
+  variableId: string;
+  label: string;
+}
+
+/** Solo entran los menús visibles y distintos de Todos. Destildar la columna apaga el filtro. */
+export function filtrosClasificacionActivos(columnas: ColumnaClasificacion[]): FiltroClasificacion[] {
+  return columnas.flatMap((col) =>
+    col.visible && col.valorId ? [{ variableId: col.variableId, valorId: col.valorId }] : [],
+  );
+}
+
+export function filtrarPorClasificacion<
+  T extends { clasificaciones?: { variable_id: string; valor_id: string }[] },
+>(docs: T[], filtros: FiltroClasificacion[]): T[] {
+  if (!filtros.length) return docs;
+  return docs.filter((doc) =>
+    filtros.every((filtro) =>
+      (doc.clasificaciones ?? []).some(
+        (row) => row.variable_id === filtro.variableId && row.valor_id === filtro.valorId,
+      ),
+    ),
+  );
+}
+
 export interface PagoDetalle {
   fecha: string;
   monto: number;
@@ -133,6 +171,8 @@ export interface AccountStatementRow {
   estatus?: string;
   uuid_factura?: string;
   pagos_detalle?: PagoDetalle[];
+  /** variableId -> nombre vigente del valor. Vacío si la cuenta no tiene esa variable. */
+  clasificaciones?: Record<string, string>;
 }
 
 export interface SaldosGrupo {
@@ -250,6 +290,9 @@ export function rowFromAccountDocument(doc: AccountDocument): AccountStatementRo
     monto_original: doc.monto_original,
     abonos: doc.abonos,
     saldo_pendiente: doc.saldo_pendiente,
+    clasificaciones: Object.fromEntries(
+      (doc.clasificaciones ?? []).map((row) => [row.variable_id, row.valor_nombre]),
+    ),
   };
 }
 
@@ -488,12 +531,14 @@ export function filasDocumento(
   row: AccountStatementRow,
   columnas: SaldosColumna[],
   fechaCorte: string,
+  clasificacion: ColumnaClasificacionVisible[] = [],
 ): string[][] {
+  const extra = clasificacion.map((col) => row.clasificaciones?.[col.variableId] ?? "");
   const pagos = row.pagos_detalle ?? [];
   if (muestraPagos(columnas) && pagos.length > 0) {
-    return pagos.map((pago) => columnas.map((col) => valorCombinado(row, pago, col, fechaCorte)));
+    return pagos.map((pago) => [...columnas.map((col) => valorCombinado(row, pago, col, fechaCorte)), ...extra]);
   }
-  return [columnas.map((col) => valorCombinado(row, null, col, fechaCorte))];
+  return [[...columnas.map((col) => valorCombinado(row, null, col, fechaCorte)), ...extra]];
 }
 
 function totalesRow(
@@ -531,6 +576,7 @@ export function buildAccountStatementPdf(opts: {
   grupos: SaldosGrupo[];
   totales: SaldosTotales;
   columnas?: SaldosColumna[];
+  clasificacion?: ColumnaClasificacionVisible[];
   notas?: string[];
   generadoEn?: Date;
 }): jsPDF {
@@ -583,24 +629,29 @@ export function buildAccountStatementPdf(opts: {
 
   const startY = Math.max(companyBottom, rightY) + 3;
   const cols = columnasVisibles(opts.columnas);
+  const clases = opts.clasificacion ?? [];
+  const ancho = cols.length + clases.length;
 
   const body: CellInput[][] = [];
   for (const grupo of opts.grupos) {
     body.push([
       {
         content: grupo.nombre,
-        colSpan: cols.length,
+        colSpan: ancho,
         styles: { fontStyle: "bold", fillColor: [255, 255, 255], textColor: [33, 37, 41] },
       },
     ]);
     for (const row of grupo.rows) {
-      for (const fila of filasDocumento(row, cols, opts.fechaCorte)) {
+      for (const fila of filasDocumento(row, cols, opts.fechaCorte, clases)) {
         body.push(fila);
       }
     }
-    body.push(totalesRow(cols, "Totales por cliente:", grupo.neto, grupo.pagos, grupo.saldo));
+    body.push([...totalesRow(cols, "Totales por cliente:", grupo.neto, grupo.pagos, grupo.saldo), ...clases.map(() => "")]);
   }
-  body.push(totalesRow(cols, "Totales del reporte:", opts.totales.neto, opts.totales.pagos, opts.totales.saldo));
+  body.push([
+    ...totalesRow(cols, "Totales del reporte:", opts.totales.neto, opts.totales.pagos, opts.totales.saldo),
+    ...clases.map(() => ""),
+  ]);
 
   const columnStyles: Record<number, { halign: "right" }> = {};
   cols.forEach((col, index) => {
@@ -612,7 +663,7 @@ export function buildAccountStatementPdf(opts: {
     margin: { left: margin, right: margin, bottom: 16, top: 12 },
     theme: "plain",
     showHead: "everyPage",
-    head: [cols.map((col) => COLUMNA_LABEL[col])],
+    head: [[...cols.map((col) => COLUMNA_LABEL[col]), ...clases.map((col) => col.label)]],
     body,
     styles: { fontSize: 7, cellPadding: 1.1, font: "helvetica", textColor: [33, 37, 41], lineWidth: 0 },
     headStyles: {
@@ -653,8 +704,10 @@ export function statementWorkbook(opts: {
   totales: SaldosTotales;
   fechaCorte: string;
   columnas?: SaldosColumna[];
+  clasificacion?: ColumnaClasificacionVisible[];
 }): WorkbookSheet {
   const cols = columnasVisibles(opts.columnas);
+  const clases = opts.clasificacion ?? [];
   const columns = [
     { key: "cliente", header: "Cliente", kind: "text" as const, width: 28, total: "none" as const },
     ...cols.map((col) => ({
@@ -662,6 +715,13 @@ export function statementWorkbook(opts: {
       header: COLUMNA_LABEL[col],
       kind: (COLUMNA_DINERO.has(col) ? "money" : "text") as "money" | "text",
       width: col === "uuid" || col === "forma" ? 36 : 18,
+      total: "none" as const,
+    })),
+    ...clases.map((col) => ({
+      key: `clase_${col.variableId}`,
+      header: col.label,
+      kind: "text" as const,
+      width: 22,
       total: "none" as const,
     })),
   ];
@@ -675,6 +735,9 @@ export function statementWorkbook(opts: {
         for (const col of cols) {
           const texto = valorCombinado(row, pago, col, opts.fechaCorte);
           record[col] = valorExcel(col, texto, row, pago);
+        }
+        for (const col of clases) {
+          record[`clase_${col.variableId}`] = row.clasificaciones?.[col.variableId] || null;
         }
         rows.push(record);
       }

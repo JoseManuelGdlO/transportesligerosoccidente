@@ -47,5 +47,41 @@ describe("normalizeAccountDocument", () => {
     });
 
     expect(doc.complementos_cancelados).toEqual([]);
+    expect(doc.clasificaciones).toEqual([]);
+  });
+
+  it("conserva el nombre vigente de la clasificación", () => {
+    const doc = normalizeAccountDocument({
+      id: "doc-1",
+      tipo: "cxc",
+      entidad_nombre: "ESCUELA",
+      folio: "15",
+      concepto: "Flete",
+      fecha_emision: "2026-05-01",
+      monto_original: 100,
+      estatus: "abierta",
+      origen: "manual",
+      clasificaciones: [
+        {
+          variable_id: "var-banco",
+          valor_id: "val-bbva",
+          variable_nombre: "Cuenta bancaria",
+          valor_nombre: "BBVA México",
+          variable_estatus: "activo",
+          valor_estatus: "activo",
+        },
+      ],
+    });
+
+    expect(doc.clasificaciones).toEqual([
+      {
+        variable_id: "var-banco",
+        valor_id: "val-bbva",
+        variable_nombre: "Cuenta bancaria",
+        valor_nombre: "BBVA México",
+        variable_estatus: "activo",
+        valor_estatus: "activo",
+      },
+    ]);
   });
 });

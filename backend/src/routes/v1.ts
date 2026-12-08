@@ -36,6 +36,7 @@ import * as pushC from "../controllers/pushController";
 import * as satCatalogC from "../controllers/satCatalogController";
 import * as supplierC from "../controllers/supplierController";
 import * as accountDocC from "../controllers/accountDocumentController";
+import * as accountClassC from "../controllers/accountClassificationController";
 import * as paymentComplementC from "../controllers/paymentComplementController";
 import { uploadDriverDocument, uploadTruckDocument } from "../middlewares/uploadDocument";
 import { loadDocumentForPatch, uploadDocumentPatch } from "../middlewares/documentPatchUpload";
@@ -150,6 +151,14 @@ r.get("/suppliers/:id", authenticateJwt, requirePermission("proveedores.ver", "c
 r.post("/suppliers", authenticateJwt, requirePermission("proveedores.gestionar"), supplierC.createSupplier);
 r.patch("/suppliers/:id", authenticateJwt, requirePermission("proveedores.gestionar"), supplierC.updateSupplier);
 r.delete("/suppliers/:id", authenticateJwt, requirePermission("proveedores.gestionar"), supplierC.deleteSupplier);
+
+r.get("/account-classifications", authenticateJwt, requirePermission("cuentas.ver"), accountClassC.listClassifications);
+r.post("/account-classifications/variables", authenticateJwt, requirePermission("cuentas.gestionar"), accountClassC.postVariable);
+r.patch("/account-classifications/variables/:id", authenticateJwt, requirePermission("cuentas.gestionar"), accountClassC.patchVariable);
+r.delete("/account-classifications/variables/:id", authenticateJwt, requirePermission("cuentas.gestionar"), accountClassC.deleteVariable);
+r.post("/account-classifications/variables/:id/values", authenticateJwt, requirePermission("cuentas.gestionar"), accountClassC.postValue);
+r.patch("/account-classifications/values/:id", authenticateJwt, requirePermission("cuentas.gestionar"), accountClassC.patchValue);
+r.delete("/account-classifications/values/:id", authenticateJwt, requirePermission("cuentas.gestionar"), accountClassC.deleteValue);
 
 r.get("/account-documents/aging", authenticateJwt, requirePermission("cuentas.ver"), accountDocC.getAging);
 r.get(

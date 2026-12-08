@@ -44,6 +44,12 @@ import { SatColonia, initSatColonia } from "./SatColonia";
 import { Supplier, initSupplier } from "./Supplier";
 import { AccountDocument, initAccountDocument } from "./AccountDocument";
 import { AccountDocumentPayment, initAccountDocumentPayment } from "./AccountDocumentPayment";
+import { AccountClassVariable, initAccountClassVariable } from "./AccountClassVariable";
+import { AccountClassValue, initAccountClassValue } from "./AccountClassValue";
+import {
+  AccountDocumentClassification,
+  initAccountDocumentClassification,
+} from "./AccountDocumentClassification";
 import { CfdiPago, initCfdiPago } from "./CfdiPago";
 import { CfdiPagoDocumento, initCfdiPagoDocumento } from "./CfdiPagoDocumento";
 
@@ -89,6 +95,9 @@ export function initModels() {
   initTruckOdometerReset(sequelize);
   initAccountDocument(sequelize);
   initAccountDocumentPayment(sequelize);
+  initAccountClassVariable(sequelize);
+  initAccountClassValue(sequelize);
+  initAccountDocumentClassification(sequelize);
   initCfdiPago(sequelize);
   initCfdiPagoDocumento(sequelize);
   initSatClaveProducto(sequelize);
@@ -306,6 +315,28 @@ export function initModels() {
 
   AccountDocument.hasMany(AccountDocumentPayment, { foreignKey: "document_id", as: "payments" });
   AccountDocumentPayment.belongsTo(AccountDocument, { foreignKey: "document_id" });
+
+  Tenant.hasMany(AccountClassVariable, { foreignKey: "tenant_id" });
+  AccountClassVariable.belongsTo(Tenant, { foreignKey: "tenant_id" });
+  Tenant.hasMany(AccountClassValue, { foreignKey: "tenant_id" });
+  AccountClassValue.belongsTo(Tenant, { foreignKey: "tenant_id" });
+  AccountClassVariable.hasMany(AccountClassValue, { foreignKey: "variable_id", as: "valores" });
+  AccountClassValue.belongsTo(AccountClassVariable, { foreignKey: "variable_id" });
+  AccountDocument.hasMany(AccountDocumentClassification, {
+    foreignKey: "account_document_id",
+    as: "clasificaciones",
+  });
+  AccountDocumentClassification.belongsTo(AccountDocument, { foreignKey: "account_document_id" });
+  AccountDocumentClassification.belongsTo(AccountClassVariable, {
+    foreignKey: "variable_id",
+    as: "variable",
+  });
+  AccountDocumentClassification.belongsTo(AccountClassValue, {
+    foreignKey: "value_id",
+    as: "valor",
+  });
+  Tenant.hasMany(AccountDocumentClassification, { foreignKey: "tenant_id" });
+  AccountDocumentClassification.belongsTo(Tenant, { foreignKey: "tenant_id" });
   Tenant.hasMany(AccountDocumentPayment, { foreignKey: "tenant_id" });
   AccountDocumentPayment.belongsTo(Tenant, { foreignKey: "tenant_id" });
 
@@ -362,6 +393,9 @@ export {
   Supplier,
   AccountDocument,
   AccountDocumentPayment,
+  AccountClassVariable,
+  AccountClassValue,
+  AccountDocumentClassification,
   CfdiPago,
   CfdiPagoDocumento,
 };
