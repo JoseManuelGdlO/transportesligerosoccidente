@@ -28,6 +28,12 @@ import { useTlo } from "@/context/TloContext";
 import { endOfWeek, fmtMXNDecimal, isoDay, startOfWeek } from "@/lib/format";
 import { montoCobroDefault, complementoExtraBody, correoComplementoBody, MENSAJE_CORREO_DEFAULT, pendingComplementIdFromError, cancelComplementBody } from "@/lib/paymentComplement";
 import { planPagoLista } from "@/lib/pagoLista";
+import {
+  clasesCambiaron,
+  clasesParaFila,
+  seleccionCompartidaVisible,
+  type ModoClasificacionCobro,
+} from "@/lib/clasificacionCobro";
 import { slicePage } from "@/lib/tableFilters";
 import { AccountStatementPdfDialog } from "@/components/tlo/AccountStatementPdfDialog";
 import { AccountClassificationDialog } from "@/components/tlo/AccountClassificationDialog";
@@ -78,6 +84,13 @@ import type {
 } from "@/types/tlo";
 import { tipoDoctoSaldos } from "@/lib/modalidadCobro";
 import { toast } from "sonner";
+
+type FilaCobro = {
+  doc: AccountDocument;
+  checked: boolean;
+  monto: string;
+  clases: Record<string, string>;
+};
 
 /** Catálogo SAT c_FormaPago usable en complemento (99 “Por definir” no aplica). */
 const FORMAS_PAGO_COMPLEMENTO = [
@@ -278,10 +291,11 @@ export default function Cuentas() {
   const [cobroFecha, setCobroFecha] = useState(new Date().toISOString().slice(0, 10));
   const [cobroForma, setCobroForma] = useState("03");
   const [cobroTipoCambio, setCobroTipoCambio] = useState("");
-  const [cobroRows, setCobroRows] = useState<
-    { doc: AccountDocument; checked: boolean; monto: string }[]
-  >([]);
+  const [cobroRows, setCobroRows] = useState<FilaCobro[]>([]);
   const [cobroCadaFactura, setCobroCadaFactura] = useState(false);
+  const [clasesModo, setClasesModo] = useState<ModoClasificacionCobro>("todas");
+  const [clasesComunes, setClasesComunes] = useState<Record<string, string>>({});
+  const [clasesTocadas, setClasesTocadas] = useState<string[]>([]);
   const [loteTimbrados, setLoteTimbrados] = useState(0);
   const [loteFallos, setLoteFallos] = useState<
     { documentId: string; folio: string; complementoId?: string; error: string; retrying: boolean }[] | null
@@ -307,6 +321,45 @@ export default function Cuentas() {
     setCorreoMensaje(MENSAJE_CORREO_DEFAULT);
     setNumOperacion("");
     setComentariosPago("");
+  };
+
+  const resetClasesCobro = () => {
+    setClasesModo("todas");
+    setClasesComunes({});
+    setClasesTocadas([]);
+  };
+
+  const filaCobro = (doc: AccountDocument, checked: boolean, monto: string): FilaCobro => ({
+    doc,
+    checked,
+    monto,
+    clases: seleccionClasificacion(catalogo, doc.clasificaciones),
+  });
+
+  const guardarClasificacionesCobro = async (marcadas: FilaCobro[]) => {
+    const hayVariables = catalogo.some((variable) => variable.estatus !== "inactivo");
+    if (!hayVariables) return;
+    let cambioSeleccionado = false;
+    for (const row of marcadas) {
+      const originales = seleccionClasificacion(catalogo, row.doc.clasificaciones);
+      const efectivas = clasesParaFila({
+        modo: marcadas.length > 1 ? clasesModo : "todas",
+        comunes: clasesComunes,
+        tocadas: clasesTocadas,
+        propias: row.clases,
+      });
+      if (!clasesCambiaron(originales, efectivas)) continue;
+      const updated = await patchAccountDocumentApi(row.doc.id, clasificacionBody(catalogo, efectivas));
+      setCobroRows((prev) =>
+        prev.map((item) => (item.doc.id === updated.id ? { ...item, doc: updated } : item)),
+      );
+      if (selected?.id === updated.id) cambioSeleccionado = true;
+    }
+    if (cambioSeleccionado && detailOpen && selected) {
+      const full = await fetchAccountDocument(selected.id);
+      setSelected(full);
+      fillEditForm(full);
+    }
   };
 
   const fillEditForm = (d: AccountDocument) => {
@@ -444,6 +497,21 @@ export default function Cuentas() {
     if (!selected) return;
     setEditClases(seleccionClasificacion(catalogo, selected.clasificaciones));
   }, [catalogo, selected]);
+
+  useEffect(() => {
+    if (!catalogo.some((variable) => variable.estatus !== "inactivo")) return;
+    setCobroRows((prev) => {
+      let changed = false;
+      const next = prev.map((row) => {
+        if (Object.keys(row.clases).length > 0) return row;
+        const desdeDoc = seleccionClasificacion(catalogo, row.doc.clasificaciones);
+        if (Object.keys(desdeDoc).length === 0) return row;
+        changed = true;
+        return { ...row, clases: desdeDoc };
+      });
+      return changed ? next : prev;
+    });
+  }, [catalogo]);
 
   useEffect(() => {
     if (tipo === "cxp") {
@@ -630,6 +698,7 @@ export default function Cuentas() {
     setCobroTipoCambio("");
     setCobroRows([]);
     setCobroCadaFactura(false);
+    resetClasesCobro();
     resetCorreo(clientId);
     setCobroOpen(true);
     setCobroLoading(true);
@@ -649,11 +718,13 @@ export default function Cuentas() {
         (d): d is AccountDocument => d != null && d.complemento_disponible === true,
       );
       setCobroRows(
-        eligible.map((doc) => ({
-          doc,
-          checked: doc.id === currentId,
-          monto: String(montoCobroDefault(doc.saldo_pendiente, doc.saldo_sat ?? doc.saldo_pendiente)),
-        })),
+        eligible.map((doc) =>
+          filaCobro(
+            doc,
+            doc.id === currentId,
+            String(montoCobroDefault(doc.saldo_pendiente, doc.saldo_sat ?? doc.saldo_pendiente)),
+          ),
+        ),
       );
       setCobroLoading(false);
     });
@@ -684,12 +755,15 @@ export default function Cuentas() {
         setCobroForma("03");
         setCobroTipoCambio("");
         setCobroCadaFactura(false);
+        resetClasesCobro();
         setCobroRows(
-          plan.docs.map((doc) => ({
-            doc,
-            checked: true,
-            monto: String(montoCobroDefault(doc.saldo_pendiente, doc.saldo_sat ?? doc.saldo_pendiente)),
-          })),
+          plan.docs.map((doc) =>
+            filaCobro(
+              doc,
+              true,
+              String(montoCobroDefault(doc.saldo_pendiente, doc.saldo_sat ?? doc.saldo_pendiente)),
+            ),
+          ),
         );
         resetCorreo(plan.clientId);
         setCobroLoading(false);
@@ -802,6 +876,7 @@ export default function Cuentas() {
     const cadaUna = cobroCadaFactura && documentos.length > 1;
     setCobroSaving(true);
     try {
+      await guardarClasificacionesCobro(marcadas);
       if (cadaUna) {
         const lote = await createPaymentComplementsEachApi({
           client_id: base.client_id,
@@ -1028,6 +1103,13 @@ export default function Cuentas() {
     }
   };
 
+  const hayClasesCobro = catalogo.some((variable) => variable.estatus !== "inactivo");
+  const comunesVisibles = seleccionCompartidaVisible(
+    cobroRows.filter((row) => row.checked).map((row) => row.clases),
+    clasesComunes,
+    clasesTocadas,
+  );
+
   const cobroMoneda = selected?.moneda || "MXN";
   const cobroEsMxn = cobroMoneda.toUpperCase() === "MXN";
   const monedaCobroDialog = cobroRows[0]?.doc.moneda || cobroMoneda;
@@ -1040,6 +1122,42 @@ export default function Cuentas() {
   const saldoSatReferencia = selected?.saldo_sat ?? selected?.saldo_pendiente ?? 0;
   const marcadasCobro = cobroRows.filter((row) => row.checked).length;
   const timbraCadaUna = cobroCadaFactura && marcadasCobro > 1;
+  const modoClasesEfectivo: ModoClasificacionCobro = marcadasCobro > 1 ? clasesModo : "todas";
+  const clasesPorFactura = hayClasesCobro && !pagoSinTimbrar && modoClasesEfectivo === "cada";
+
+  const cambiarModoClases = (value: string) => {
+    if (value === "cada") {
+      setCobroRows((prev) =>
+        prev.map((row) => ({
+          ...row,
+          clases: clasesParaFila({
+            modo: "todas",
+            comunes: clasesComunes,
+            tocadas: clasesTocadas,
+            propias: row.clases,
+          }),
+        })),
+      );
+      setClasesComunes({});
+      setClasesTocadas([]);
+      setClasesModo("cada");
+      return;
+    }
+    setClasesComunes({});
+    setClasesTocadas([]);
+    setClasesModo("todas");
+  };
+
+  const onClasesComunes = (next: Record<string, string>) => {
+    const prev = comunesVisibles;
+    const ids = new Set([...Object.keys(prev), ...Object.keys(next), ...clasesTocadas]);
+    const tocadas = new Set(clasesTocadas);
+    for (const id of ids) {
+      if ((prev[id] ?? "") !== (next[id] ?? "")) tocadas.add(id);
+    }
+    setClasesTocadas([...tocadas]);
+    setClasesComunes(next);
+  };
 
   return (
     <div className="space-y-4">
@@ -2336,6 +2454,65 @@ export default function Cuentas() {
                     </Label>
                   </div>
                 </RadioGroup>
+              </div>
+            )}
+            {!pagoSinTimbrar && hayClasesCobro && marcadasCobro > 0 && (
+              <div className="space-y-2">
+                <Label>Valores personalizados</Label>
+                {marcadasCobro > 1 ? (
+                  <RadioGroup value={clasesModo} onValueChange={cambiarModoClases} className="gap-2">
+                    <div className="flex items-start gap-2">
+                      <RadioGroupItem value="todas" id="clases-todas" className="mt-1" />
+                      <Label htmlFor="clases-todas" className="font-normal leading-snug">
+                        El mismo valor para todos
+                        <span className="block text-xs text-muted-foreground">
+                          Si una variable queda en Sin valor, cada factura conserva el suyo. Si eliges uno, se aplica a todos los complementos.
+                        </span>
+                      </Label>
+                    </div>
+                    <div className="flex items-start gap-2">
+                      <RadioGroupItem value="cada" id="clases-cada" className="mt-1" />
+                      <Label htmlFor="clases-cada" className="font-normal leading-snug">
+                        Un valor distinto por factura
+                        <span className="block text-xs text-muted-foreground">
+                          Cada complemento puede llevar su propia cuenta u otra variable.
+                        </span>
+                      </Label>
+                    </div>
+                  </RadioGroup>
+                ) : null}
+                {!clasesPorFactura ? (
+                  <ClasificacionCuentaFields
+                    catalogo={catalogo}
+                    seleccion={comunesVisibles}
+                    onChange={onClasesComunes}
+                    asignadas={[]}
+                    editable
+                  />
+                ) : (
+                  <div className="max-h-80 space-y-3 overflow-y-auto">
+                    {cobroRows
+                      .filter((row) => row.checked)
+                      .map((row) => (
+                        <div key={row.doc.id} className="space-y-2 rounded-md border p-3">
+                          <p className="text-sm font-medium">{row.doc.folio}</p>
+                          <ClasificacionCuentaFields
+                            catalogo={catalogo}
+                            seleccion={row.clases}
+                            onChange={(next) =>
+                              setCobroRows((prev) =>
+                                prev.map((item) =>
+                                  item.doc.id === row.doc.id ? { ...item, clases: next } : item,
+                                ),
+                              )
+                            }
+                            asignadas={row.doc.clasificaciones ?? []}
+                            editable
+                          />
+                        </div>
+                      ))}
+                  </div>
+                )}
               </div>
             )}
             {!pagoSinTimbrar && (
