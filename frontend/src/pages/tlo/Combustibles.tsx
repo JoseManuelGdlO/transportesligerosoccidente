@@ -53,7 +53,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { fmtMXN, fmtNumber } from "@/lib/format";
+import { fmtMXN, fmtNumber, fmtTime } from "@/lib/format";
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Download, Fuel, Pencil, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -68,9 +68,21 @@ function monthRange(): { inicio: string; fin: string } {
 }
 
 function formatIsoDateEs(iso: string): string {
-  const [y, m, d] = iso.split("-");
-  if (!y || !m || !d) return iso;
-  return `${d}/${m}/${y}`;
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  if (!y || !m || !d || d.length < 2) return iso;
+  return `${d.slice(0, 2)}/${m}/${y}`;
+}
+
+/** Fecha de prorrateo con hora. El ticket trae `hora` aparte; el viaje trae ISO. */
+function formatProrationDateTime(iso: string, hora?: string | null): string {
+  const date = formatIsoDateEs(iso);
+  const explicit = fmtTime(hora);
+  if (explicit) return `${date} ${explicit}`;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return date;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return date;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(parsed.getDate())}/${pad(parsed.getMonth() + 1)}/${parsed.getFullYear()} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`;
 }
 
 type TicketAssignContext = {
@@ -230,7 +242,7 @@ function ProrationTripsTable({
             onSort={onSort}
           />
           <SortableTableHead
-            label="Fecha"
+            label="Fecha y hora"
             column="fecha"
             activeColumn={sortColumn}
             direction={sortDirection}
@@ -279,7 +291,7 @@ function ProrationTripsTable({
               )}
             </TableCell>
             <TableCell>{formatProrationRoute(v)}</TableCell>
-            <TableCell>{formatIsoDateEs(v.fecha_salida)}</TableCell>
+            <TableCell className="whitespace-nowrap">{formatProrationDateTime(v.fecha_salida)}</TableCell>
             <TableCell className="text-right">{fmtNumber(v.km_recorridos)}</TableCell>
             <TableCell className="text-right">{fmtNumber(v.litros_asignados, 2)}</TableCell>
             <TableCell className="text-right">{fmtMXN(v.costo_asignado)}</TableCell>
@@ -291,7 +303,7 @@ function ProrationTripsTable({
 }
 
 type EligibleAssignTrip = FuelProrationTripRef & {
-  also_on: { ticket_id: string; fecha: string }[];
+  also_on: { ticket_id: string; fecha: string; hora?: string }[];
 };
 
 function tripRefFromProrated(v: ProratedTripRow): FuelProrationTripRef {
@@ -327,7 +339,7 @@ function eligibleTripsForTicket(unit: FuelProrationUnitReport, block: ProratedTi
       const row = byId.get(v.trip_id);
       if (!row) continue;
       if (row.also_on.some((t) => t.ticket_id === other.ticket_id)) continue;
-      row.also_on.push({ ticket_id: other.ticket_id, fecha: other.fecha });
+      row.also_on.push({ ticket_id: other.ticket_id, fecha: other.fecha, hora: other.hora });
     }
   }
 
@@ -361,7 +373,7 @@ function TicketAssignDialog({
       <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
-            Asignar viajes — Ticket {formatIsoDateEs(block.fecha)} · {fmtNumber(block.litros, 2)} L
+            Asignar viajes — Ticket {formatProrationDateTime(block.fecha, block.hora)} · {fmtNumber(block.litros, 2)} L
           </DialogTitle>
         </DialogHeader>
         <p className="text-xs text-muted-foreground">
@@ -379,7 +391,7 @@ function TicketAssignDialog({
                 <TableHead className="w-10" />
                 <TableHead>Folio</TableHead>
                 <TableHead>Ruta</TableHead>
-                <TableHead>Fecha</TableHead>
+                <TableHead>Fecha y hora</TableHead>
                 <TableHead className="text-right">Km</TableHead>
               </TableRow>
             </TableHeader>
@@ -402,12 +414,12 @@ function TicketAssignDialog({
                     </Link>
                     {trip.also_on.length > 0 && (
                       <Badge variant="outline" className="ml-2 text-[10px] px-1 py-0 font-sans font-normal">
-                        También en ticket {trip.also_on.map((t) => formatIsoDateEs(t.fecha)).join(", ")}
+                        También en ticket {trip.also_on.map((t) => formatProrationDateTime(t.fecha, t.hora)).join(", ")}
                       </Badge>
                     )}
                   </TableCell>
                   <TableCell>{formatProrationRoute(trip)}</TableCell>
-                  <TableCell>{formatIsoDateEs(trip.fecha_salida)}</TableCell>
+                  <TableCell className="whitespace-nowrap">{formatProrationDateTime(trip.fecha_salida)}</TableCell>
                   <TableCell className="text-right">{fmtNumber(trip.km_recorridos)}</TableCell>
                 </TableRow>
               ))}
@@ -474,7 +486,7 @@ function ProrationExtraTripsTable({
               onSort={onSort}
             />
             <SortableTableHead
-              label="Fecha"
+              label="Fecha y hora"
               column="fecha"
               activeColumn={sortColumn}
               direction={sortDirection}
@@ -502,7 +514,7 @@ function ProrationExtraTripsTable({
                 </Link>
               </TableCell>
               <TableCell>{formatProrationRoute(v)}</TableCell>
-              <TableCell>{formatIsoDateEs(v.fecha_salida)}</TableCell>
+              <TableCell className="whitespace-nowrap">{formatProrationDateTime(v.fecha_salida)}</TableCell>
               <TableCell className="text-right">{fmtNumber(v.km_recorridos)}</TableCell>
             </TableRow>
           ))}
@@ -1354,7 +1366,7 @@ export default function Combustibles() {
                     <div className="bg-secondary/40 px-4 py-3 flex flex-wrap justify-between gap-2 text-sm">
                       <div>
                         <span className="font-semibold">
-                          Ticket {formatIsoDateEs(block.fecha)}
+                          Ticket {formatProrationDateTime(block.fecha, block.hora)}
                         </span>
                         <span className="text-muted-foreground ml-2">
                           {fmtNumber(block.litros, 2)} L · {fmtMXN(block.importe_total)} · odómetro{" "}
@@ -1482,7 +1494,7 @@ export default function Combustibles() {
                   <Card key={block.ticket_id} className="overflow-hidden ml-2">
                     <div className="bg-green-500/10 px-4 py-3 flex flex-wrap justify-between gap-2 text-sm">
                       <div>
-                        <span className="font-semibold">Ticket {formatIsoDateEs(block.fecha)}</span>
+                        <span className="font-semibold">Ticket {formatProrationDateTime(block.fecha, block.hora)}</span>
                         <span className="text-muted-foreground ml-2">
                           {fmtNumber(block.litros, 2)} L · {fmtMXN(block.importe_total)} · odómetro{" "}
                           {fmtNumber(block.odometro)}

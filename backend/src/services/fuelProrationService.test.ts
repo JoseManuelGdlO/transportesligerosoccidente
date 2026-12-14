@@ -562,6 +562,10 @@ describe("buildProratedBlock", () => {
     const costo = block.viajes.reduce((s, v) => s + v.costo_asignado, 0);
     assert.equal(Math.round(litros * 100) / 100, 100);
     assert.equal(Math.round(costo * 100) / 100, 100);
+    assert.deepEqual(
+      block.viajes.map((v) => v.fecha_salida),
+      ["2026-06-02T09:00:00.000Z", "2026-06-02T10:00:00.000Z", "2026-06-02T11:00:00.000Z"],
+    );
   });
 });
 

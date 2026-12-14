@@ -39,6 +39,14 @@ function dateOnly(d: Date | string): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** ISO completo: el prorrateo necesita la hora de salida, no solo el día. */
+function tripFechaSalidaIso(trip: TripModel): string {
+  const value = trip.fecha_salida;
+  if (value instanceof Date) return value.toISOString();
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? dateOnly(String(value)) : parsed.toISOString();
+}
+
 function compareTicketOrder(a: FuelTicketModel, b: FuelTicketModel): number {
   const da = dateOnly(a.fecha);
   const db = dateOnly(b.fecha);
@@ -220,7 +228,7 @@ export function buildProratedBlock(
       origen: trip.origen,
       destino: trip.destino,
       ruta: tripRutaLabel(trip),
-      fecha_salida: dateOnly(trip.fecha_salida),
+      fecha_salida: tripFechaSalidaIso(trip),
       km_recorridos: km,
       litros_asignados: share?.litros_asignados ?? 0,
       costo_asignado: share?.costo_asignado ?? 0,
@@ -364,7 +372,7 @@ export function buildTankBlocks(
             origen: trip.origen,
             destino: trip.destino,
             ruta: tripRutaLabel(trip),
-            fecha_salida: dateOnly(trip.fecha_salida),
+            fecha_salida: tripFechaSalidaIso(trip),
             km_recorridos: km,
             litros_asignados: share?.litros_asignados ?? 0,
             costo_asignado: share?.costo_asignado ?? 0,
@@ -449,7 +457,7 @@ async function buildConfirmedBlocks(
         origen: trip.origen,
         destino: trip.destino,
         ruta: tripRutaLabel(trip),
-        fecha_salida: dateOnly(trip.fecha_salida),
+        fecha_salida: tripFechaSalidaIso(trip),
         km_recorridos: km,
         litros_asignados: litros,
         costo_asignado: costo,
@@ -512,7 +520,7 @@ function tripToRef(trip: TripModel): FuelProrationTripRef {
     origen: trip.origen,
     destino: trip.destino,
     ruta: tripRutaLabel(trip),
-    fecha_salida: dateOnly(trip.fecha_salida),
+    fecha_salida: tripFechaSalidaIso(trip),
     km_recorridos: tripKmRecorridos(trip),
   };
 }
