@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useTlo } from "@/context/TloContext";
+import { useCatalogs } from "@/context/TloContext";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,6 +47,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { OdometerResetDialog } from "@/components/tlo/OdometerResetDialog";
 import { TableBodySkeleton } from "@/components/tlo/PageLoading";
+import { hasApiConfigured } from "@/lib/api";
 
 const empty: Truck = {
   id: "",
@@ -62,7 +63,7 @@ const empty: Truck = {
 };
 
 export default function Camiones() {
-  const { trucks, upsertTruck, deleteTruck, reloadCatalog, catalogLoading } = useTlo();
+  const { trucks, upsertTruck, deleteTruck, loadTrucks, trucksReady } = useCatalogs(["trucks"]);
   const { user } = useAuth();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [form, setForm] = useState<Truck>(empty);
@@ -262,7 +263,7 @@ export default function Camiones() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {catalogLoading ? (
+            {hasApiConfigured() && !trucksReady ? (
               <TableBodySkeleton cols={8} />
             ) : pageData.slice.length === 0 ? (
               <TableRow>
@@ -452,7 +453,7 @@ export default function Camiones() {
         }}
         truckId={resetTruck?.id ?? ""}
         numeroEconomico={resetTruck?.numero_economico ?? ""}
-        onApplied={() => void reloadCatalog()}
+        onApplied={() => void loadTrucks(true)}
       />
 
       <AlertDialog open={pendingDeleteId !== null} onOpenChange={(o) => !o && setPendingDeleteId(null)}>

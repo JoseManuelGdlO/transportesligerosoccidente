@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
-import { useTlo } from "@/context/TloContext";
+import { useCatalogs } from "@/context/TloContext";
 import { fetchFuelSummary, fetchMaintenanceReports, fetchReportsOverview } from "@/lib/tloApi";
 import { downloadWorkbook } from "@/lib/exportXlsx";
 import { fmtMXN, fmtNumber, fmtPct, fmtDate, isoDay, startOfWeek, endOfWeek } from "@/lib/format";
@@ -190,7 +190,7 @@ function fuelRendimientoCell(rend: number | null, esperado: number, hint?: strin
 
 export default function Reportes() {
   const { hasPermission, apiMode } = useAuth();
-  const { trucks } = useTlo();
+  const { trucks } = useCatalogs(["trucks"]);
   const nav = useNavigate();
 
   const [range, setRange] = useState<DateRange>(monthRange);

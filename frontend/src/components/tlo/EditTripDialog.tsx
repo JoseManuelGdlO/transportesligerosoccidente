@@ -33,7 +33,7 @@ import { TripFormSection } from "@/components/tlo/TripFormSection";
 import { ClientCombobox } from "@/components/tlo/ClientCombobox";
 import { RouteCombobox } from "@/components/tlo/RouteCombobox";
 import { hasApiConfigured } from "@/lib/api";
-import { fetchRoutes, fetchTruckOdometerResets, patchTrip } from "@/lib/tloApi";
+import { fetchRoutes, fetchTruckOdometerResets, fetchTripSequence, fetchOpenTrips, patchTrip } from "@/lib/tloApi";
 import { filterTripsInSameEpoch, findApplicableReset } from "@/lib/odometerEpoch";
 import {
   previewKmFinalCascade,
@@ -145,9 +145,13 @@ export function EditTripDialog({ open, onOpenChange, trip, onSaved }: Props) {
   const [cascadeBlockMessage, setCascadeBlockMessage] = useState<string | null>(null);
   const [beforeLastMessage, setBeforeLastMessage] = useState<string | null>(null);
   const [odometerResets, setOdometerResets] = useState<TruckOdometerReset[]>([]);
+  const [sequenceTrips, setSequenceTrips] = useState<Trip[]>([]);
+  const [openTrips, setOpenTrips] = useState<Trip[]>([]);
 
-  const openByTruck = useMemo(() => openTripByTruckId(trips, trip.id), [trips, trip.id]);
-  const openByDriver = useMemo(() => openTripByDriverId(trips, trip.id), [trips, trip.id]);
+  const kmTrips = apiMode ? sequenceTrips : trips;
+  const busyTrips = apiMode ? openTrips : trips;
+  const openByTruck = useMemo(() => openTripByTruckId(busyTrips, trip.id), [busyTrips, trip.id]);
+  const openByDriver = useMemo(() => openTripByDriverId(busyTrips, trip.id), [busyTrips, trip.id]);
 
   const loadRoutes = useCallback(async (clientId: string) => {
     if (!apiMode || !clientId) {
@@ -161,6 +165,30 @@ export function EditTripDialog({ open, onOpenChange, trip, onSaved }: Props) {
       setCatalogRoutes([]);
     }
   }, [apiMode]);
+
+  useEffect(() => {
+    if (!open || !apiMode) return;
+    const ids = [...new Set([trip.truck_id, form.truck_id].filter(Boolean))];
+    let cancelled = false;
+    void Promise.all([
+      Promise.all(ids.map((id) => fetchTripSequence(id))),
+      fetchOpenTrips(),
+    ])
+      .then(([groups, openRows]) => {
+        if (cancelled) return;
+        setSequenceTrips(groups.flat());
+        setOpenTrips(openRows);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setSequenceTrips([]);
+        setOpenTrips([]);
+        toast.error(e instanceof Error ? e.message : "No se pudo cargar el kilometraje de la unidad");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, apiMode, trip.truck_id, form.truck_id]);
 
   useEffect(() => {
     if (!open) return;
@@ -358,7 +386,20 @@ export function EditTripDialog({ open, onOpenChange, trip, onSaved }: Props) {
     }
 
     const fechaSalidaIso = new Date(form.fecha_salida).toISOString();
-    const beforeLast = tripBeforeLastError(trips, {
+    let kmCatalog = kmTrips;
+    if (apiMode) {
+      try {
+        kmCatalog = (
+          await Promise.all(
+            [...new Set([trip.truck_id, form.truck_id].filter(Boolean))].map((id) => fetchTripSequence(id)),
+          )
+        ).flat();
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "No se pudo validar el kilometraje");
+        return;
+      }
+    }
+    const beforeLast = tripBeforeLastError(kmCatalog, {
       truckId: form.truck_id,
       fechaSalida: fechaSalidaIso,
       excludeTripId: trip.id,
@@ -384,7 +425,7 @@ export function EditTripDialog({ open, onOpenChange, trip, onSaved }: Props) {
     const bypassKmContinuity =
       isClosed && findApplicableReset(odometerResets, fechaSalidaIso) != null;
     const epochTrips = filterTripsInSameEpoch(
-      trips.filter((t) => t.truck_id === trip.truck_id),
+      kmCatalog.filter((t) => t.truck_id === trip.truck_id),
       odometerResets,
       fechaSalidaIso,
     );

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { useTlo } from "@/context/TloContext";
+import { useCatalogs } from "@/context/TloContext";
 import { useAuth } from "@/context/AuthContext";
 import {
   autoProrateFuel,
@@ -582,7 +582,7 @@ function downloadImportTemplate() {
 }
 
 export default function Combustibles() {
-  const { trucks } = useTlo();
+  const { trucks } = useCatalogs(["trucks"]);
   const { hasPermission } = useAuth();
   const canCreate = hasPermission("combustibles.crear");
   const canImport = hasPermission("combustibles.importar");

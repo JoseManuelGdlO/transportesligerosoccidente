@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useTlo } from "@/context/TloContext";
+import { useCatalogs } from "@/context/TloContext";
 import { useAuth } from "@/context/AuthContext";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Plus, Pencil, ShieldCheck, ShieldAlert, Lock, Mail, UserCog } from "lucide-react";
 import { fmtDate } from "@/lib/format";
+import { hasApiConfigured } from "@/lib/api";
 import { FULL_ADMIN_PERMISSIONS, type SystemUser, type UserRole, type Permission } from "@/types/tlo";
 import { toast } from "sonner";
 import { TableBodySkeleton } from "@/components/tlo/PageLoading";
@@ -113,7 +114,7 @@ const emptyUser: SystemUser = {
 };
 
 export default function Usuarios() {
-  const { systemUsers, roles, upsertSystemUser, toggleSystemUserStatus, updateRolePermissions, catalogLoading } = useTlo();
+  const { systemUsers, roles, upsertSystemUser, toggleSystemUserStatus, updateRolePermissions, usersReady } = useCatalogs(["users"]);
   const { hasPermission } = useAuth();
   const isAdmin = hasPermission("usuarios.gestionar");
 
@@ -217,7 +218,7 @@ export default function Usuarios() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {catalogLoading ? (
+                {hasApiConfigured() && !usersReady ? (
                   <TableBodySkeleton cols={7} />
                 ) : systemUsers.length === 0 ? (
                   <TableRow>
@@ -226,7 +227,7 @@ export default function Usuarios() {
                     </TableCell>
                   </TableRow>
                 ) : null}
-                {!catalogLoading && systemUsers.map(u => (
+                {!(hasApiConfigured() && !usersReady) && systemUsers.map(u => (
                   <TableRow key={u.id} className="hover:bg-muted/30">
                     <TableCell>
                       <div className="flex items-center gap-3">

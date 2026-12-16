@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTlo } from "@/context/TloContext";
 import { useAuth } from "@/context/AuthContext";
-import { fetchDocumentDashboard } from "@/lib/tloApi";
-import type { DocumentDashboardSummary, Trip } from "@/types/tlo";
+import { fetchDocumentDashboard, fetchWeekDashboard } from "@/lib/tloApi";
+import type { DocumentDashboardSummary, Trip, WeekDashboard } from "@/types/tlo";
 import { computeTrip, driverById, truckById, tripDriverNombre } from "@/lib/calc";
-import { startOfWeek, endOfWeek, fmtMXN, fmtDate, isoDay, formatTripRoute } from "@/lib/format";
+import { startOfWeek, endOfWeek, fmtMXN, fmtDate, isoDay, formatTripRoute, parseDateOnlyLocal } from "@/lib/format";
 import { KpiCard } from "@/components/tlo/KpiCard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -51,13 +51,22 @@ function tripChartDay(t: Trip, wStart: Date, wEnd: Date): string {
 }
 
 export default function Dashboard() {
-  const { trips, drivers, trucks, clients, catalogLoading, catalogError } = useTlo();
+  const { trips, drivers, trucks, clients } = useTlo();
   const { hasPermission, apiMode } = useAuth();
   const nav = useNavigate();
   const [docDash, setDocDash] = useState<DocumentDashboardSummary | null>(null);
+  const [week, setWeek] = useState<WeekDashboard | null>(null);
+  const [weekLoading, setWeekLoading] = useState(apiMode);
+  const [weekError, setWeekError] = useState<string | null>(null);
+
+  const now = new Date();
+  const wStart = startOfWeek(now);
+  const wEnd = endOfWeek(now);
+  const inicio = isoDay(wStart);
+  const fin = isoDay(wEnd);
 
   useEffect(() => {
-    if (!apiMode || !hasPermission("documentos.ver") || catalogLoading) {
+    if (!apiMode || !hasPermission("documentos.ver")) {
       setDocDash(null);
       return;
     }
@@ -72,50 +81,116 @@ export default function Dashboard() {
     return () => {
       cancel = true;
     };
-  }, [apiMode, hasPermission, catalogLoading]);
+  }, [apiMode, hasPermission]);
 
-  if (catalogLoading) {
+  useEffect(() => {
+    if (!apiMode) {
+      setWeek(null);
+      setWeekLoading(false);
+      return;
+    }
+    let cancel = false;
+    setWeekLoading(true);
+    setWeekError(null);
+    void fetchWeekDashboard(inicio, fin)
+      .then((data) => {
+        if (!cancel) setWeek(data);
+      })
+      .catch((e) => {
+        if (!cancel) setWeekError(e instanceof Error ? e.message : "No se pudo cargar el resumen");
+      })
+      .finally(() => {
+        if (!cancel) setWeekLoading(false);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [apiMode, inicio, fin]);
+
+  if (apiMode && weekLoading) {
     return <DashboardSkeleton />;
   }
 
-  const now = new Date();
-  const wStart = startOfWeek(now);
-  const wEnd = endOfWeek(now);
-
-  const weekTrips = trips.filter((t) => tripInWeekScope(t, wStart, wEnd));
-
-  const enriched = weekTrips.map(t => ({ trip: t, fin: computeTrip(t, driverById(drivers, t.driver_id)) }));
-  const enCurso = trips.filter((t) => tripIsOpen(t)).length;
-  const cerrados = trips.filter((t) => tripClosedInWeek(t, wStart, wEnd)).length;
-  const ingresos = enriched.reduce((a, e) => a + e.fin.ingreso, 0);
-  const costos = enriched.reduce((a, e) => a + e.fin.costo_total, 0);
-  const utilidad = ingresos - costos;
-  const margen = ingresos > 0 ? (utilidad / ingresos) * 100 : 0;
-  const negativos = enriched.filter(
-    (e) => tripClosedInWeek(e.trip, wStart, wEnd) && e.fin.utilidad < 0,
-  ).length;
-  const viajesNegativos = enriched
-    .filter((e) => tripClosedInWeek(e.trip, wStart, wEnd) && e.fin.utilidad < 0)
-    .sort((a, b) => a.fin.utilidad - b.fin.utilidad);
-
-  // mini gráfico utilidad por día de la semana
-  const days: { day: string; utilidad: number }[] = [];
-  for (let i = 0; i < 7; i++) {
-    const d = new Date(wStart); d.setDate(wStart.getDate() + i);
-    const key = isoDay(d);
-    const u = enriched
-      .filter(e => tripChartDay(e.trip, wStart, wEnd) === key)
-      .reduce((a, e) => a + e.fin.utilidad, 0);
-    days.push({ day: d.toLocaleDateString("es-MX", { weekday: "short" }), utilidad: Math.round(u) });
+  const mockWeekTrips = trips.filter((t) => tripInWeekScope(t, wStart, wEnd));
+  const mockEnriched = mockWeekTrips.map((t) => ({ trip: t, fin: computeTrip(t, driverById(drivers, t.driver_id)) }));
+  const mockDays: { day: string; utilidad: number }[] = [];
+  if (!apiMode) {
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(wStart);
+      d.setDate(wStart.getDate() + i);
+      const key = isoDay(d);
+      const u = mockEnriched
+        .filter((e) => tripChartDay(e.trip, wStart, wEnd) === key)
+        .reduce((a, e) => a + e.fin.utilidad, 0);
+      mockDays.push({ day: d.toLocaleDateString("es-MX", { weekday: "short" }), utilidad: Math.round(u) });
+    }
   }
 
-  const activos = trips.filter((t) => tripIsOpen(t)).slice(0, 5);
+  const enCurso = apiMode ? (week?.en_curso ?? 0) : trips.filter((t) => tripIsOpen(t)).length;
+  const cerrados = apiMode
+    ? (week?.cerrados ?? 0)
+    : trips.filter((t) => tripClosedInWeek(t, wStart, wEnd)).length;
+  const ingresos = apiMode ? (week?.ingresos ?? 0) : mockEnriched.reduce((a, e) => a + e.fin.ingreso, 0);
+  const costos = apiMode ? (week?.costos ?? 0) : mockEnriched.reduce((a, e) => a + e.fin.costo_total, 0);
+  const utilidad = apiMode ? (week?.utilidad ?? 0) : ingresos - costos;
+  const margen = apiMode ? (week?.margen ?? 0) : ingresos > 0 ? (utilidad / ingresos) * 100 : 0;
+  const negativos = apiMode
+    ? (week?.negativos.length ?? 0)
+    : mockEnriched.filter((e) => tripClosedInWeek(e.trip, wStart, wEnd) && e.fin.utilidad < 0).length;
+  const days = apiMode
+    ? (week?.utilidad_por_dia ?? []).map((row) => ({
+        day: (parseDateOnlyLocal(row.fecha) ?? new Date(row.fecha)).toLocaleDateString("es-MX", { weekday: "short" }),
+        utilidad: row.utilidad,
+      }))
+    : mockDays;
+  const operadoresActivos = apiMode
+    ? (week?.operadores_activos ?? 0)
+    : drivers.filter((d) => d.estatus === "activo").length;
+  const flota = apiMode
+    ? (week?.flota ?? { activo: 0, taller: 0, baja: 0, total: 0 })
+    : {
+        activo: trucks.filter((t) => t.estatus === "activo").length,
+        taller: trucks.filter((t) => t.estatus === "taller").length,
+        baja: trucks.filter((t) => t.estatus === "baja").length,
+        total: trucks.length,
+      };
+  const activos = apiMode
+    ? (week?.en_curso_recientes ?? [])
+    : trips.filter((t) => tripIsOpen(t)).slice(0, 5);
+  const viajesNegativos = apiMode
+    ? (week?.negativos ?? []).map((row) => ({
+        id: row.id,
+        folio: row.folio,
+        ruta: row.ruta,
+        cliente: row.cliente,
+        operador: row.operador,
+        unidad: row.unidad,
+        ingreso: row.ingreso,
+        costo: row.costo,
+        utilidad: row.utilidad,
+        margen: row.margen,
+      }))
+    : mockEnriched
+        .filter((e) => tripClosedInWeek(e.trip, wStart, wEnd) && e.fin.utilidad < 0)
+        .sort((a, b) => a.fin.utilidad - b.fin.utilidad)
+        .map(({ trip, fin }) => ({
+          id: trip.id,
+          folio: trip.folio,
+          ruta: formatTripRoute(trip),
+          cliente: (trip.client_id ? clients.find((c) => c.id === trip.client_id)?.razon_social : undefined) ?? "—",
+          operador: tripDriverNombre(trip, drivers),
+          unidad: truckById(trucks, trip.truck_id)?.numero_economico ?? "—",
+          ingreso: fin.ingreso,
+          costo: fin.costo_total,
+          utilidad: fin.utilidad,
+          margen: fin.margen_pct,
+        }));
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        {catalogError && (
-          <p className="text-sm text-destructive w-full sm:order-last">{catalogError}</p>
+        {weekError && (
+          <p className="text-sm text-destructive w-full sm:order-last">{weekError}</p>
         )}
         <div>
           <p className="text-sm text-muted-foreground">
@@ -140,7 +215,7 @@ export default function Dashboard() {
         <KpiCard label="Utilidad neta" value={fmtMXN(utilidad)} hint={`Margen ${margen.toFixed(1)}%`} icon={TrendingUp} tone={utilidad >= 0 ? "success" : "destructive"} />
         <KpiCard label="Margen promedio" value={`${margen.toFixed(1)}%`} icon={TrendingUp} tone={margen >= 15 ? "success" : margen >= 5 ? "warning" : "destructive"} />
         <KpiCard label="Viajes negativos" value={String(negativos)} icon={AlertTriangle} tone={negativos > 0 ? "destructive" : "success"} />
-        <KpiCard label="Operadores activos" value={String(drivers.filter(d => d.estatus === "activo").length)} icon={Users} tone="default" />
+        <KpiCard label="Operadores activos" value={String(operadoresActivos)} icon={Users} tone="default" />
       </div>
 
       {viajesNegativos.length > 0 && (
@@ -170,28 +245,23 @@ export default function Dashboard() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {viajesNegativos.map(({ trip, fin }) => {
-                  const drNombre = tripDriverNombre(trip, drivers);
-                  const tk = truckById(trucks, trip.truck_id);
-                  const cl = trip.client_id ? clients.find((c) => c.id === trip.client_id) : undefined;
-                  return (
+                {viajesNegativos.map((row) => (
                     <TableRow
-                      key={trip.id}
+                      key={row.id}
                       className="cursor-pointer hover:bg-muted/30"
-                      onClick={() => nav(`/viajes/${trip.id}`)}
+                      onClick={() => nav(`/viajes/${row.id}`)}
                     >
-                      <TableCell className="font-mono font-semibold">{trip.folio}</TableCell>
-                      <TableCell className="text-sm">{formatTripRoute(trip)}</TableCell>
-                      <TableCell className="text-sm">{cl?.razon_social ?? "—"}</TableCell>
-                      <TableCell className="text-sm">{drNombre}</TableCell>
-                      <TableCell className="text-sm font-mono">{tk?.numero_economico ?? "—"}</TableCell>
-                      <TableCell className="text-right">{fmtMXN(fin.ingreso)}</TableCell>
-                      <TableCell className="text-right">{fmtMXN(fin.costo_total)}</TableCell>
-                      <TableCell className="text-right font-semibold text-destructive">{fmtMXN(fin.utilidad)}</TableCell>
-                      <TableCell className="text-right"><MarginBadge pct={fin.margen_pct} /></TableCell>
+                      <TableCell className="font-mono font-semibold">{row.folio}</TableCell>
+                      <TableCell className="text-sm">{row.ruta}</TableCell>
+                      <TableCell className="text-sm">{row.cliente}</TableCell>
+                      <TableCell className="text-sm">{row.operador}</TableCell>
+                      <TableCell className="text-sm font-mono">{row.unidad}</TableCell>
+                      <TableCell className="text-right">{fmtMXN(row.ingreso)}</TableCell>
+                      <TableCell className="text-right">{fmtMXN(row.costo)}</TableCell>
+                      <TableCell className="text-right font-semibold text-destructive">{fmtMXN(row.utilidad)}</TableCell>
+                      <TableCell className="text-right"><MarginBadge pct={row.margen} /></TableCell>
                     </TableRow>
-                  );
-                })}
+                ))}
               </TableBody>
             </Table>
           </CardContent>
@@ -290,7 +360,7 @@ export default function Dashboard() {
           <CardHeader><CardTitle className="text-base">Flota</CardTitle></CardHeader>
           <CardContent className="space-y-3">
             {(["activo", "taller", "baja"] as const).map(s => {
-              const n = trucks.filter(t => t.estatus === s).length;
+              const n = flota[s];
               const label = s === "activo" ? "Activas" : s === "taller" ? "En taller" : "De baja";
               return (
                 <div key={s} className="flex items-center justify-between text-sm">
@@ -301,7 +371,7 @@ export default function Dashboard() {
             })}
             <div className="border-t pt-3 mt-3 flex items-center justify-between">
               <span className="text-sm font-medium">Total flota</span>
-              <span className="text-lg font-bold">{trucks.length}</span>
+              <span className="text-lg font-bold">{flota.total}</span>
             </div>
           </CardContent>
         </Card>
@@ -335,7 +405,7 @@ export default function Dashboard() {
                     <TableCell className="font-mono font-semibold">{t.folio}</TableCell>
                     <TableCell className="text-sm">{formatTripRoute(t)}</TableCell>
                     <TableCell className="text-sm">{drNombre}</TableCell>
-                    <TableCell className="text-sm font-mono">{tk?.numero_economico}</TableCell>
+                    <TableCell className="text-sm font-mono">{tk?.numero_economico ?? t.truck_numero}</TableCell>
                     <TableCell className="text-right">{fmtMXN(t.tarifa)}</TableCell>
                     <TableCell><TripStatusesBadges statuses={t.statuses ?? []} trip={t} /></TableCell>
                   </TableRow>

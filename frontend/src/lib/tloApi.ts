@@ -33,6 +33,7 @@ import type {
   NotificationItem,
   NotificationSummary,
   DocumentDashboardSummary,
+  WeekDashboard,
   DocTypeRow,
   TripStatusRef,
   SatClaveProducto,
@@ -278,6 +279,11 @@ export function normalizeTrip(raw: Record<string, unknown>): Trip {
     statuses,
     fuel,
     expenses,
+    utilidad: raw.utilidad != null && raw.utilidad !== "" ? Number(raw.utilidad) : undefined,
+    margen_pct: raw.margen_pct != null && raw.margen_pct !== "" ? Number(raw.margen_pct) : undefined,
+    km_recorridos:
+      raw.km_recorridos != null && raw.km_recorridos !== "" ? Number(raw.km_recorridos) : undefined,
+    truck_numero: raw.truck_numero != null ? String(raw.truck_numero) : undefined,
     ubicaciones,
     mercancias,
     carta_porte,
@@ -629,27 +635,102 @@ export async function deactivateDriver(id: string, motivo_baja: string): Promise
   return normalizeDriver(raw);
 }
 
-export async function fetchTloCatalog(): Promise<{
-  trucks: Truck[];
-  drivers: Driver[];
-  clients: Client[];
-  trips: Trip[];
-}> {
-  const [trRes, drRes, clRes, viRes] = await Promise.all([
-    apiFetch("/trucks"),
-    apiFetch("/drivers"),
-    apiFetch("/clients"),
-    apiFetch("/trips"),
-  ]);
-  const trucksJson = await readJson<unknown[]>(trRes);
-  const driversJson = await readJson<unknown[]>(drRes);
-  const clientsJson = await readJson<unknown[]>(clRes);
-  const tripsJson = await readJson<unknown[]>(viRes);
+export type TripListQuery = {
+  page?: number;
+  page_size?: number;
+  q?: string;
+  status?: string;
+  driver_id?: string;
+  truck_id?: string;
+  client_id?: string;
+  tipo_viaje?: string;
+  modalidad_cobro?: string;
+  fecha_desde?: string;
+  fecha_hasta?: string;
+  sort?: string;
+  dir?: string;
+  view?: "secuencia" | "abiertos";
+  ids?: string;
+};
+
+export type TripListPage = {
+  items: Trip[];
+  total: number;
+  page: number;
+  page_size: number;
+};
+
+function tripListParams(query: TripListQuery): string {
+  const params = new URLSearchParams();
+  const put = (key: string, value: string | number | undefined) => {
+    if (value == null) return;
+    const text = String(value).trim();
+    if (!text || text === "todos") return;
+    params.set(key, text);
+  };
+  put("page", query.page);
+  put("page_size", query.page_size);
+  put("q", query.q);
+  put("status", query.status);
+  put("driver_id", query.driver_id);
+  put("truck_id", query.truck_id);
+  put("client_id", query.client_id);
+  put("tipo_viaje", query.tipo_viaje);
+  put("modalidad_cobro", query.modalidad_cobro);
+  put("fecha_desde", query.fecha_desde);
+  put("fecha_hasta", query.fecha_hasta);
+  put("sort", query.sort);
+  put("dir", query.dir);
+  put("view", query.view);
+  put("ids", query.ids);
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+}
+
+export async function fetchTripPage(query: TripListQuery = {}): Promise<TripListPage> {
+  const res = await apiFetch(`/trips${tripListParams(query)}`);
+  const json = await readJson<{ items?: unknown; total?: unknown; page?: unknown; page_size?: unknown }>(res);
+  const items = Array.isArray(json.items)
+    ? json.items.map((row) => normalizeTrip(row as Record<string, unknown>))
+    : [];
   return {
-    trucks: trucksJson.map((x) => normalizeTruck(x as Record<string, unknown>)),
-    drivers: driversJson.map((x) => normalizeDriver(x as Record<string, unknown>)),
-    clients: clientsJson.map((x) => normalizeClient(x as Record<string, unknown>)),
-    trips: tripsJson.map((x) => normalizeTrip(x as Record<string, unknown>)),
+    items,
+    total: Number(json.total ?? items.length),
+    page: Number(json.page ?? query.page ?? 1),
+    page_size: Number(json.page_size ?? query.page_size ?? items.length),
+  };
+}
+
+export async function fetchTripSequence(truckId: string): Promise<Trip[]> {
+  const page = await fetchTripPage({ view: "secuencia", truck_id: truckId });
+  return page.items;
+}
+
+export async function fetchOpenTrips(): Promise<Trip[]> {
+  const page = await fetchTripPage({ view: "abiertos" });
+  return page.items;
+}
+
+export async function fetchTripsByIds(ids: string[]): Promise<Trip[]> {
+  const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+  const items: Trip[] = [];
+  for (let i = 0; i < unique.length; i += 100) {
+    const chunk = unique.slice(i, i + 100);
+    const page = await fetchTripPage({ ids: chunk.join(","), page: 1, page_size: chunk.length });
+    items.push(...page.items);
+  }
+  return items;
+}
+
+export async function fetchWeekDashboard(inicio: string, fin: string): Promise<WeekDashboard> {
+  const params = new URLSearchParams({ inicio, fin });
+  const res = await apiFetch(`/dashboard/semana?${params}`);
+  const json = await readJson<WeekDashboard>(res);
+  return {
+    ...json,
+    en_curso_recientes: (json.en_curso_recientes ?? []).map((row) =>
+      normalizeTrip(row as unknown as Record<string, unknown>),
+    ),
   };
 }
 

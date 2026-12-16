@@ -24,7 +24,7 @@ import { ChevronLeft, ChevronRight, Loader2, Plus, RefreshCw } from "lucide-reac
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageLoader, TableBodySkeleton } from "@/components/tlo/PageLoading";
 import { useAuth } from "@/context/AuthContext";
-import { useTlo } from "@/context/TloContext";
+import { useCatalogs } from "@/context/TloContext";
 import { endOfWeek, fmtMXNDecimal, isoDay, startOfWeek } from "@/lib/format";
 import { montoCobroDefault, complementoExtraBody, correoComplementoBody, MENSAJE_CORREO_DEFAULT, pendingComplementIdFromError, cancelComplementBody } from "@/lib/paymentComplement";
 import { planPagoLista } from "@/lib/pagoLista";
@@ -198,7 +198,7 @@ function clasificacionBody(catalogo: AccountClassVariable[], seleccion: Record<s
 
 export default function Cuentas() {
   const { hasPermission } = useAuth();
-  const { clients, trucks } = useTlo();
+  const { clients, trucks } = useCatalogs(["clients", "trucks"]);
   const canView = hasPermission("cuentas.ver");
   const canManage = hasPermission("cuentas.gestionar");
   const [searchParams, setSearchParams] = useSearchParams();

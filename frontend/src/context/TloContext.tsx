@@ -1,15 +1,17 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Truck, Driver, Client, Trip, FuelLoad, Expense, SystemUser, RoleDefinition, Permission, UserRole } from "@/types/tlo";
 import { mockTrucks, mockDrivers, mockClients, mockTrips, mockSystemUsers, mockRoles } from "@/data/mockData";
 import { hasApiConfigured, apiFetch, readJson } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import {
-  fetchTloCatalog,
-  fetchUsersAndRoles,
-  normalizeTrip,
-  normalizeFuel,
-  normalizeExpense,
   deactivateDriver,
+  fetchUsersAndRoles,
+  normalizeClient,
+  normalizeDriver,
+  normalizeExpense,
+  normalizeFuel,
+  normalizeTrip,
+  normalizeTruck,
 } from "@/lib/tloApi";
 import {
   SYSTEM_STATUS_CERRADO,
@@ -24,9 +26,19 @@ interface TloState {
   trips: Trip[];
   systemUsers: SystemUser[];
   roles: RoleDefinition[];
-  catalogLoading: boolean;
+  trucksLoading: boolean;
+  driversLoading: boolean;
+  clientsLoading: boolean;
+  usersLoading: boolean;
+  trucksReady: boolean;
+  driversReady: boolean;
+  clientsReady: boolean;
+  usersReady: boolean;
   catalogError: string | null;
-  reloadCatalog: () => Promise<void>;
+  loadTrucks: (force?: boolean) => Promise<void>;
+  loadDrivers: (force?: boolean) => Promise<void>;
+  loadClients: (force?: boolean) => Promise<void>;
+  loadUsers: (force?: boolean) => Promise<void>;
   upsertTruck: (t: Truck) => Promise<void>;
   upsertDriver: (d: Driver) => Promise<void>;
   upsertClient: (c: Client) => Promise<void>;
@@ -78,36 +90,113 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
   const [trips, setTrips] = useState<Trip[]>(() => (hasApiConfigured() ? [] : mockTrips));
   const [systemUsers, setSystemUsers] = useState<SystemUser[]>(() => (hasApiConfigured() ? [] : mockSystemUsers));
   const [roles, setRoles] = useState<RoleDefinition[]>(() => (hasApiConfigured() ? [] : mockRoles));
-  const [catalogLoading, setCatalogLoading] = useState(() => hasApiConfigured());
+  const [trucksLoading, setTrucksLoading] = useState(false);
+  const [driversLoading, setDriversLoading] = useState(false);
+  const [clientsLoading, setClientsLoading] = useState(false);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [trucksReady, setTrucksReady] = useState(() => !hasApiConfigured());
+  const [driversReady, setDriversReady] = useState(() => !hasApiConfigured());
+  const [clientsReady, setClientsReady] = useState(() => !hasApiConfigured());
+  const [usersReady, setUsersReady] = useState(() => !hasApiConfigured());
   const [catalogError, setCatalogError] = useState<string | null>(null);
+  const sessionRef = useRef(user?.id ?? "");
+  sessionRef.current = user?.id ?? "";
+  const loadedFor = useRef({ trucks: "", drivers: "", clients: "", users: "" });
 
-  const reloadCatalog = useCallback(async () => {
-    if (!hasApiConfigured() || !user || !hasApiSession) return;
-    setCatalogLoading(true);
-    setCatalogError(null);
+  const loadTrucks = useCallback(async (force = false) => {
+    const session = sessionRef.current;
+    if (!hasApiConfigured() || !session || !hasApiSession) return;
+    if (!force && loadedFor.current.trucks === session) return;
+    setTrucksLoading(true);
     try {
-      const c = await fetchTloCatalog();
-      setTrucks(c.trucks);
-      setDrivers(c.drivers);
-      setClients(c.clients);
-      setTrips(c.trips);
-      if (canManageUsers) {
-        const ur = await fetchUsersAndRoles();
-        setSystemUsers(ur.systemUsers);
-        setRoles(ur.roles);
-      } else {
-        setSystemUsers([]);
-        setRoles([]);
-      }
+      const res = await apiFetch("/trucks");
+      const json = await readJson<unknown[]>(res);
+      if (sessionRef.current !== session) return;
+      setTrucks(json.map((row) => normalizeTruck(row as Record<string, unknown>)));
+      loadedFor.current.trucks = session;
+      setTrucksReady(true);
     } catch (e) {
-      setCatalogError(e instanceof Error ? e.message : "Error al cargar datos");
+      if (sessionRef.current !== session) return;
+      setCatalogError(e instanceof Error ? e.message : "Error al cargar camiones");
+      setTrucksReady(true);
     } finally {
-      setCatalogLoading(false);
+      if (sessionRef.current === session) setTrucksLoading(false);
     }
-  }, [user, canManageUsers, hasApiSession]);
+  }, [hasApiSession, user?.id]);
+
+  const loadDrivers = useCallback(async (force = false) => {
+    const session = sessionRef.current;
+    if (!hasApiConfigured() || !session || !hasApiSession) return;
+    if (!force && loadedFor.current.drivers === session) return;
+    setDriversLoading(true);
+    try {
+      const res = await apiFetch("/drivers");
+      const json = await readJson<unknown[]>(res);
+      if (sessionRef.current !== session) return;
+      setDrivers(json.map((row) => normalizeDriver(row as Record<string, unknown>)));
+      loadedFor.current.drivers = session;
+      setDriversReady(true);
+    } catch (e) {
+      if (sessionRef.current !== session) return;
+      setCatalogError(e instanceof Error ? e.message : "Error al cargar operadores");
+      setDriversReady(true);
+    } finally {
+      if (sessionRef.current === session) setDriversLoading(false);
+    }
+  }, [hasApiSession, user?.id]);
+
+  const loadClients = useCallback(async (force = false) => {
+    const session = sessionRef.current;
+    if (!hasApiConfigured() || !session || !hasApiSession) return;
+    if (!force && loadedFor.current.clients === session) return;
+    setClientsLoading(true);
+    try {
+      const res = await apiFetch("/clients");
+      const json = await readJson<unknown[]>(res);
+      if (sessionRef.current !== session) return;
+      setClients(json.map((row) => normalizeClient(row as Record<string, unknown>)));
+      loadedFor.current.clients = session;
+      setClientsReady(true);
+    } catch (e) {
+      if (sessionRef.current !== session) return;
+      setCatalogError(e instanceof Error ? e.message : "Error al cargar clientes");
+      setClientsReady(true);
+    } finally {
+      if (sessionRef.current === session) setClientsLoading(false);
+    }
+  }, [hasApiSession, user?.id]);
+
+  const loadUsers = useCallback(async (force = false) => {
+    const session = sessionRef.current;
+    if (!hasApiConfigured() || !session || !hasApiSession) return;
+    if (!canManageUsers) {
+      setSystemUsers([]);
+      setRoles([]);
+      loadedFor.current.users = session;
+      setUsersReady(true);
+      return;
+    }
+    if (!force && loadedFor.current.users === session) return;
+    setUsersLoading(true);
+    try {
+      const ur = await fetchUsersAndRoles();
+      if (sessionRef.current !== session) return;
+      setSystemUsers(ur.systemUsers);
+      setRoles(ur.roles);
+      loadedFor.current.users = session;
+      setUsersReady(true);
+    } catch (e) {
+      if (sessionRef.current !== session) return;
+      setCatalogError(e instanceof Error ? e.message : "Error al cargar usuarios");
+      setUsersReady(true);
+    } finally {
+      if (sessionRef.current === session) setUsersLoading(false);
+    }
+  }, [hasApiSession, canManageUsers, user?.id]);
 
   useEffect(() => {
     if (!hasApiConfigured()) return;
+    loadedFor.current = { trucks: "", drivers: "", clients: "", users: "" };
     if (!user) {
       setTrucks([]);
       setDrivers([]);
@@ -115,8 +204,11 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
       setTrips([]);
       setSystemUsers([]);
       setRoles([]);
+      setTrucksReady(false);
+      setDriversReady(false);
+      setClientsReady(false);
+      setUsersReady(false);
       setCatalogError(null);
-      setCatalogLoading(hasApiConfigured());
       return;
     }
     if (!hasApiSession) {
@@ -126,12 +218,25 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
       setTrips(mockTrips);
       setSystemUsers(mockSystemUsers);
       setRoles(mockRoles);
+      setTrucksReady(true);
+      setDriversReady(true);
+      setClientsReady(true);
+      setUsersReady(true);
       setCatalogError(null);
-      setCatalogLoading(false);
       return;
     }
-    void reloadCatalog();
-  }, [user?.id, hasApiSession, reloadCatalog]);
+    setTrucks([]);
+    setDrivers([]);
+    setClients([]);
+    setTrips([]);
+    setSystemUsers([]);
+    setRoles([]);
+    setTrucksReady(false);
+    setDriversReady(false);
+    setClientsReady(false);
+    setUsersReady(false);
+    setCatalogError(null);
+  }, [user?.id, hasApiSession]);
 
   const upsertTruck = useCallback(
     async (t: Truck) => {
@@ -163,7 +268,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
             const r = await apiFetch("/trucks", { method: "POST", body: JSON.stringify(body) });
             await readJson(r);
           }
-          await reloadCatalog();
+          await loadTrucks(true);
         } catch (e) {
           const msg = e instanceof Error ? e.message : "Error al guardar camión";
           setCatalogError(msg);
@@ -182,7 +287,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
         return c;
       });
     },
-    [apiLive, reloadCatalog],
+    [apiLive, loadTrucks],
   );
 
   const deleteTruck = useCallback(
@@ -191,7 +296,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
         try {
           const r = await apiFetch(`/trucks/${id}`, { method: "DELETE" });
           await readJson(r);
-          await reloadCatalog();
+          await loadTrucks(true);
         } catch (e) {
           const msg = e instanceof Error ? e.message : "Error al dar de baja el camión";
           setCatalogError(msg);
@@ -201,7 +306,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
       }
       setTrucks((prev) => prev.filter((x) => x.id !== id));
     },
-    [apiLive, reloadCatalog],
+    [apiLive, loadTrucks],
   );
 
   const deleteDriver = useCallback(
@@ -215,7 +320,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
       if (apiLive) {
         try {
           await deactivateDriver(id, motivo);
-          await reloadCatalog();
+          await loadDrivers(true);
         } catch (e) {
           const msg = e instanceof Error ? e.message : "Error al dar de baja el operador";
           setCatalogError(msg);
@@ -231,7 +336,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
         ),
       );
     },
-    [apiLive, reloadCatalog],
+    [apiLive, loadDrivers],
   );
 
   const upsertDriver = useCallback(
@@ -275,7 +380,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
             const r = await apiFetch("/drivers", { method: "POST", body: JSON.stringify(body) });
             await readJson(r);
           }
-          await reloadCatalog();
+          await loadDrivers(true);
         } catch (e) {
           setCatalogError(e instanceof Error ? e.message : "Error al guardar operador");
           throw e;
@@ -297,7 +402,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
         return c;
       });
     },
-    [apiLive, reloadCatalog],
+    [apiLive, loadDrivers],
   );
 
   const upsertClient = useCallback(
@@ -335,7 +440,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
             const r = await apiFetch("/clients", { method: "POST", body: JSON.stringify(body) });
             await readJson(r);
           }
-          await reloadCatalog();
+          await loadClients(true);
         } catch (e) {
           const msg = e instanceof Error ? e.message : "Error al guardar cliente";
           setCatalogError(msg);
@@ -351,7 +456,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
         return cp;
       });
     },
-    [apiLive, reloadCatalog],
+    [apiLive, loadClients],
   );
 
   const upsertSystemUser = useCallback(
@@ -387,7 +492,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
             });
             await readJson(r);
           }
-          await reloadCatalog();
+          await loadUsers(true);
         } catch (e) {
           const msg = e instanceof Error ? e.message : "Error al guardar usuario";
           setCatalogError(msg);
@@ -403,7 +508,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
         return c;
       });
     },
-    [apiLive, reloadCatalog],
+    [apiLive, loadUsers],
   );
 
   const toggleSystemUserStatus = useCallback(
@@ -419,7 +524,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
               body: JSON.stringify({ estatus: next }),
             });
             await readJson(r);
-            await reloadCatalog();
+            await loadUsers(true);
           } catch (e) {
             setCatalogError(e instanceof Error ? e.message : "Error al cambiar estatus");
           }
@@ -430,7 +535,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
         prev.map((x) => (x.id === id ? { ...x, estatus: x.estatus === "activo" ? "inactivo" : "activo" } : x)),
       );
     },
-    [apiLive, reloadCatalog, systemUsers],
+    [apiLive, loadUsers, systemUsers],
   );
 
   const updateRolePermissions = useCallback(
@@ -444,7 +549,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
               body: JSON.stringify({ permisos }),
             });
             await readJson(r);
-            await reloadCatalog();
+            await loadUsers(true);
           } catch (e) {
             setCatalogError(e instanceof Error ? e.message : "Error al actualizar permisos");
           }
@@ -453,7 +558,7 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
       }
       setRoles((prev) => prev.map((x) => (x.role === role ? { ...x, permisos } : x)));
     },
-    [apiLive, reloadCatalog],
+    [apiLive, loadUsers],
   );
 
   const createTrip = useCallback(
@@ -749,9 +854,19 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
       trips,
       systemUsers,
       roles,
-      catalogLoading,
+      trucksLoading,
+      driversLoading,
+      clientsLoading,
+      usersLoading,
+      trucksReady,
+      driversReady,
+      clientsReady,
+      usersReady,
       catalogError,
-      reloadCatalog,
+      loadTrucks,
+      loadDrivers,
+      loadClients,
+      loadUsers,
       upsertTruck,
       upsertDriver,
       upsertClient,
@@ -776,9 +891,19 @@ export const TloProvider = ({ children }: { children: ReactNode }) => {
       trips,
       systemUsers,
       roles,
-      catalogLoading,
+      trucksLoading,
+      driversLoading,
+      clientsLoading,
+      usersLoading,
+      trucksReady,
+      driversReady,
+      clientsReady,
+      usersReady,
       catalogError,
-      reloadCatalog,
+      loadTrucks,
+      loadDrivers,
+      loadClients,
+      loadUsers,
       upsertTruck,
       upsertDriver,
       upsertClient,
@@ -806,3 +931,21 @@ export const useTlo = () => {
   if (!v) throw new Error("useTlo debe usarse dentro de TloProvider");
   return v;
 };
+
+type CatalogKey = "trucks" | "drivers" | "clients" | "users";
+
+/** Pide los catálogos de esta pantalla. Si ya se cargaron en la sesión, no repite la petición. */
+export function useCatalogs(keys: CatalogKey[]) {
+  const ctx = useTlo();
+  const signature = keys.join(",");
+  const { loadTrucks, loadDrivers, loadClients, loadUsers } = ctx;
+  useEffect(() => {
+    for (const key of signature.split(",") as CatalogKey[]) {
+      if (key === "trucks") void loadTrucks();
+      if (key === "drivers") void loadDrivers();
+      if (key === "clients") void loadClients();
+      if (key === "users") void loadUsers();
+    }
+  }, [signature, loadTrucks, loadDrivers, loadClients, loadUsers]);
+  return ctx;
+}

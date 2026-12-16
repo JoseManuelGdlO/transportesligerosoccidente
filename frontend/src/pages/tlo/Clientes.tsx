@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useTlo } from "@/context/TloContext";
+import { useCatalogs } from "@/context/TloContext";
 import { ClientFormFields } from "@/components/tlo/ClientFormFields";
 import { ClientUbicacionDialog, emptyClientUbicacionForm } from "@/components/tlo/ClientUbicacionDialog";
 import { Card } from "@/components/ui/card";
@@ -13,6 +13,7 @@ import { Plus, Pencil, Search, Trash2 } from "lucide-react";
 import type { Client, ClientUbicacion } from "@/types/tlo";
 import { sublocationLabel } from "@/lib/groupClientUbicaciones";
 import { deleteClientUbicacion, fetchClientUbicaciones } from "@/lib/tloApi";
+import { hasApiConfigured } from "@/lib/api";
 import {
   CLIENT_FORM_DOMICILIO_REQUIRED_TOAST,
   CLIENT_FORM_REQUIRED_TOAST,
@@ -34,7 +35,7 @@ const empty: Client = {
 };
 
 export default function Clientes() {
-  const { clients, upsertClient, catalogLoading } = useTlo();
+  const { clients, upsertClient, clientsReady } = useCatalogs(["clients"]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<Client>(empty);
   const [fieldErrors, setFieldErrors] = useState<ClientFormErrors>({});
@@ -198,7 +199,7 @@ export default function Clientes() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {catalogLoading ? (
+            {hasApiConfigured() && !clientsReady ? (
               <TableBodySkeleton cols={7} />
             ) : filteredClients.length === 0 ? (
               <TableRow>

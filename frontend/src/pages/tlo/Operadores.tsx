@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useTlo } from "@/context/TloContext";
+import { useCatalogs } from "@/context/TloContext";
 import { useAuth } from "@/context/AuthContext";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -60,7 +60,7 @@ const empty: Driver = {
 };
 
 export default function Operadores() {
-  const { drivers: catalogDrivers, upsertDriver, deleteDriver, trucks, reloadCatalog, catalogLoading } = useTlo();
+  const { drivers: catalogDrivers, upsertDriver, deleteDriver, trucks } = useCatalogs(["trucks"]);
   const { permissions, hasApiSession } = useAuth();
   const apiLive = hasApiConfigured() && hasApiSession;
   const canEditAccount = permissions.includes("liquidaciones.cerrar");
@@ -184,7 +184,6 @@ export default function Operadores() {
       setPendingDeleteId(null);
       setMotivoBajaDraft("");
       setSheetOpen(false);
-      await reloadCatalog();
       await refreshList();
     } catch {
       toast.error("No se pudo dar de baja al operador");
@@ -330,7 +329,7 @@ export default function Operadores() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {listLoading || catalogLoading ? (
+            {listLoading ? (
               <TableBodySkeleton cols={showMotivoColumn ? 8 : 7} />
             ) : pageData.slice.length === 0 ? (
               <TableRow>

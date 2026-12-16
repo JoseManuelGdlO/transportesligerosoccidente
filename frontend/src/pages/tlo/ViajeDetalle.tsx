@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
-import { useTlo } from "@/context/TloContext";
+import { useCatalogs } from "@/context/TloContext";
 import {
   computeTrip,
   computeCommissionFromScheme,
@@ -87,7 +87,7 @@ const defaultExpForm = (): ExpForm => ({
 export default function ViajeDetalle() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { trips, drivers, trucks, clients, addFuel, removeFuel, addExpense, removeExpense, closeTrip, updateTrip, replaceTrip, catalogLoading } = useTlo();
+  const { trips, drivers, trucks, clients, addFuel, removeFuel, addExpense, removeExpense, closeTrip, updateTrip, replaceTrip } = useCatalogs(["trucks", "drivers", "clients"]);
   const { tenant, hasPermission } = useAuth();
   const canViewCuentas = hasPermission("cuentas.ver");
   const tripCtx = trips.find(t => t.id === id);
@@ -215,7 +215,7 @@ export default function ViajeDetalle() {
     }
   }, [trip?.id, trip?.statuses, trip?.notas]);
 
-  if (!trip && (catalogLoading || tripLoading)) {
+  if (!trip && tripLoading) {
     return <PageLoader label="Cargando viaje" />;
   }
 

@@ -83,7 +83,7 @@ import type {
   Truck,
 } from "@/types/tlo";
 import { useAuth } from "@/context/AuthContext";
-import { useTlo } from "@/context/TloContext";
+import { useCatalogs } from "@/context/TloContext";
 import { driverById, truckById } from "@/lib/calc";
 import { cn } from "@/lib/utils";
 import {
@@ -397,7 +397,7 @@ export function TripCartaPorte({
   onTripUpdated,
 }: Props) {
   const { hasPermission } = useAuth();
-  const { drivers, trucks, clients, upsertDriver, upsertTruck } = useTlo();
+  const { drivers, trucks, clients, upsertDriver, upsertTruck } = useCatalogs(["drivers", "trucks", "clients"]);
   const canTimbrar = hasPermission("cartaporte.timbrar");
   const canCancelar = hasPermission("cartaporte.cancelar");
   const canViewCartaPorte = hasPermission("cartaporte.ver");

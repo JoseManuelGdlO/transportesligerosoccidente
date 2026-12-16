@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useTlo } from "@/context/TloContext";
+import { useCatalogs } from "@/context/TloContext";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,7 +28,7 @@ import { TableBodySkeleton } from "@/components/tlo/PageLoading";
 const emptyParadas = (): ParadaDraft[] => [{ etiqueta: "" }, { etiqueta: "" }];
 
 export default function Rutas() {
-  const { clients } = useTlo();
+  const { clients } = useCatalogs(["clients"]);
   const apiMode = hasApiConfigured();
   const [routes, setRoutes] = useState<RouteCatalog[]>([]);
   const [loading, setLoading] = useState(apiMode);

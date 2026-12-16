@@ -1,6 +1,6 @@
 import { useMemo, useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useTlo } from "@/context/TloContext";
+import { useCatalogs } from "@/context/TloContext";
 import { computeTrip, driverById, truckById, tripClientesLabel, tripClientIds, tripDriverNombre, tripFacturasLabel, tripFlete } from "@/lib/calc";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -35,6 +35,9 @@ import {
   fetchTruckLastKm,
   lastClosedKmFromTrips,
   fetchTripStatuses,
+  fetchTripPage,
+  fetchTripSequence,
+  fetchOpenTrips,
   createTripStatus,
   updateTripStatus,
   deleteTripStatus,
@@ -43,7 +46,7 @@ import { hasApiConfigured } from "@/lib/api";
 import { FEATURE_CARTA_PORTE } from "@/config/features";
 import { tripBeforeLastError } from "@/lib/tripOdometer";
 import { slicePage } from "@/lib/tableFilters";
-import type { ModalidadCobro, RouteCatalog, Trip, TripStatusRef, TripType } from "@/types/tlo";
+import type { Driver, ModalidadCobro, RouteCatalog, Trip, TripStatusRef, TripType } from "@/types/tlo";
 import { llevaTarifa, MODALIDAD_COBRO_LABEL, parseModalidadCobro, permiteTimbrar } from "@/lib/modalidadCobro";
 import { ModalidadCobroSelect } from "@/components/tlo/ModalidadCobroSelect";
 import {
@@ -182,6 +185,17 @@ type SortDirection = "asc" | "desc";
 
 type TripRow = { trip: Trip; fin: ReturnType<typeof computeTrip> };
 
+function withServerFin(trip: Trip, drivers: Driver[]): TripRow["fin"] {
+  const fin = computeTrip(trip, driverById(drivers, trip.driver_id));
+  if (trip.utilidad == null && trip.margen_pct == null && trip.km_recorridos == null) return fin;
+  return {
+    ...fin,
+    utilidad: trip.utilidad ?? fin.utilidad,
+    margen_pct: trip.margen_pct ?? fin.margen_pct,
+    km_recorridos: trip.km_recorridos ?? fin.km_recorridos,
+  };
+}
+
 function tripStatusSortLabel(trip: Trip): string {
   return (trip.statuses ?? [])
     .map((s) => s.nombre)
@@ -283,7 +297,11 @@ function SortableTableHead({
 }
 
 export default function Viajes() {
-  const { trips, drivers, trucks, clients, createTrip, updateTrip, replaceTrip, catalogLoading } = useTlo();
+  const { trips, drivers, trucks, clients, createTrip, updateTrip } = useCatalogs([
+    "trucks",
+    "drivers",
+    "clients",
+  ]);
   const { hasPermission } = useAuth();
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -310,6 +328,12 @@ export default function Viajes() {
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const [debouncedSearch, setDebouncedSearch] = useState(search);
+  const [serverItems, setServerItems] = useState<Trip[]>([]);
+  const [serverTotal, setServerTotal] = useState(0);
+  const [listLoading, setListLoading] = useState(apiMode);
+  const [listTick, setListTick] = useState(0);
+  const [openTrips, setOpenTrips] = useState<Trip[]>([]);
 
   const toggleSort = useCallback((column: SortColumn) => {
     setSortColumn((prev) => {
@@ -334,8 +358,9 @@ export default function Viajes() {
   const [form, setForm] = useState<NewTripForm>(defaultForm);
   const [kmLoading, setKmLoading] = useState(false);
 
-  const openByTruck = useMemo(() => openTripByTruckId(trips), [trips]);
-  const openByDriver = useMemo(() => openTripByDriverId(trips), [trips]);
+  const openSource = apiMode ? openTrips : trips;
+  const openByTruck = useMemo(() => openTripByTruckId(openSource), [openSource]);
+  const openByDriver = useMemo(() => openTripByDriverId(openSource), [openSource]);
 
   const loadTripStatuses = useCallback(async () => {
     if (apiMode) {
@@ -441,6 +466,83 @@ export default function Viajes() {
   }, []);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    if (!open || !apiMode) return;
+    let cancelled = false;
+    void fetchOpenTrips()
+      .then((rows) => {
+        if (!cancelled) setOpenTrips(rows);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setOpenTrips([]);
+        toast.error(e instanceof Error ? e.message : "No se pudieron cargar los viajes abiertos");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, apiMode]);
+
+  useEffect(() => {
+    if (!apiMode) return;
+    let cancelled = false;
+    setListLoading(true);
+    const status = !filterStatus || filterStatus === FILTER_EN_CURSO ? "en_curso" : filterStatus;
+    void fetchTripPage({
+      page,
+      page_size: pageSize,
+      q: debouncedSearch,
+      status,
+      driver_id: filterDriver,
+      truck_id: filterTruck,
+      client_id: filterClient,
+      tipo_viaje: filterTipoViaje,
+      modalidad_cobro: filterModalidadCobro,
+      fecha_desde: filterFechaDesde,
+      fecha_hasta: filterFechaHasta,
+      sort: sortColumn ?? "fecha",
+      dir: sortColumn ? sortDirection : "desc",
+    })
+      .then((result) => {
+        if (cancelled) return;
+        setServerItems(result.items);
+        setServerTotal(result.total);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setServerItems([]);
+        setServerTotal(0);
+        toast.error(e instanceof Error ? e.message : "No se pudo cargar viajes");
+      })
+      .finally(() => {
+        if (!cancelled) setListLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    apiMode,
+    page,
+    pageSize,
+    debouncedSearch,
+    filterStatus,
+    filterDriver,
+    filterTruck,
+    filterClient,
+    filterTipoViaje,
+    filterModalidadCobro,
+    filterFechaDesde,
+    filterFechaHasta,
+    sortColumn,
+    sortDirection,
+    listTick,
+  ]);
+
+  useEffect(() => {
     if (params.get("nuevo")) {
       openNewTripDialog();
       params.delete("nuevo");
@@ -507,12 +609,13 @@ export default function Viajes() {
   const handleTripStatusesUpdated = useCallback(
     (updated: Trip) => {
       if (apiMode) {
-        replaceTrip(updated);
+        setServerItems((prev) => prev.map((t) => (t.id === updated.id ? { ...t, ...updated } : t)));
+        setListTick((n) => n + 1);
       } else {
         updateTrip(updated.id, { statuses: updated.statuses });
       }
     },
-    [apiMode, updateTrip, replaceTrip],
+    [apiMode, updateTrip],
   );
 
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -581,6 +684,7 @@ export default function Viajes() {
   ]);
 
   const rows = useMemo(() => {
+    if (apiMode) return [];
     return trips
       .filter((t) => tripMatchesStatusFilter(t, filterStatus))
       .filter((t) => filterClient === FILTER_TODOS || tripClientIds(t).includes(filterClient))
@@ -637,6 +741,7 @@ export default function Viajes() {
     filterTruck,
     search,
     clients,
+    apiMode,
   ]);
 
   const sortedRows = useMemo(() => {
@@ -663,10 +768,27 @@ export default function Viajes() {
     pageSize,
   ]);
 
-  const pageData = useMemo(
+  const mockPage = useMemo(
     () => slicePage(sortedRows, page, pageSize),
     [sortedRows, page, pageSize],
   );
+
+  const pageData = useMemo(() => {
+    if (!apiMode) return mockPage;
+    const total = serverTotal;
+    const totalPages = total === 0 ? 1 : Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(Math.max(1, page), totalPages);
+    const start = (safePage - 1) * pageSize;
+    const slice = serverItems.map((trip) => ({ trip, fin: withServerFin(trip, drivers) }));
+    return {
+      slice,
+      total,
+      totalPages,
+      safePage,
+      rangeStart: total === 0 ? 0 : start + 1,
+      rangeEnd: total === 0 ? 0 : start + slice.length,
+    };
+  }, [apiMode, mockPage, serverTotal, serverItems, page, pageSize, drivers]);
 
   useEffect(() => {
     if (pageData.safePage !== page) setPage(pageData.safePage);
@@ -691,7 +813,16 @@ export default function Viajes() {
       return;
     }
     const fechaSalidaIso = new Date(form.fecha_salida).toISOString();
-    const beforeLast = tripBeforeLastError(trips, {
+    let kmCatalog = trips;
+    if (apiMode) {
+      try {
+        kmCatalog = await fetchTripSequence(form.truck_id);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "No se pudo validar el kilometraje");
+        return;
+      }
+    }
+    const beforeLast = tripBeforeLastError(kmCatalog, {
       truckId: form.truck_id,
       fechaSalida: fechaSalidaIso,
     });
@@ -701,11 +832,13 @@ export default function Viajes() {
     }
     const stops = paradasToTripStops(validParadas);
     try {
-      assertNoOpenTripConflictLocal(
-        trips,
-        { truck_id: form.truck_id, driver_id: form.driver_id },
-        { trucks, drivers },
-      );
+      if (!apiMode) {
+        assertNoOpenTripConflictLocal(
+          trips,
+          { truck_id: form.truck_id, driver_id: form.driver_id },
+          { trucks, drivers },
+        );
+      }
       const t = await createTrip({
         truck_id: form.truck_id,
         driver_id: form.driver_id,
@@ -729,6 +862,7 @@ export default function Viajes() {
       });
       toast.success(`Viaje ${t.folio} abierto`);
       setOpen(false);
+      setListTick((n) => n + 1);
       nav(`/viajes/${t.id}`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "No se pudo crear el viaje");
@@ -1081,7 +1215,7 @@ export default function Viajes() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {catalogLoading ? (
+            {apiMode && listLoading && pageData.slice.length === 0 ? (
               <TableBodySkeleton cols={11} />
             ) : pageData.total === 0 ? (
               <TableRow>
@@ -1143,9 +1277,9 @@ export default function Viajes() {
                   </TableCell>
                   <TableCell
                     className="font-mono text-xs w-14 max-w-14 px-1.5 truncate"
-                    title={tk?.numero_economico}
+                    title={tk?.numero_economico ?? t.truck_numero}
                   >
-                    {tk?.numero_economico}
+                    {tk?.numero_economico ?? t.truck_numero}
                   </TableCell>
                   <TableCell className="text-right tabular-nums whitespace-nowrap">{fmtMXN(tripFlete(t))}</TableCell>
                   <TableCell className="text-right font-mono text-sm tabular-nums whitespace-nowrap">
@@ -1201,7 +1335,7 @@ export default function Viajes() {
         </Table>
       </Card>
 
-      {!catalogLoading && pageData.total > 0 ? (
+      {pageData.total > 0 ? (
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between text-sm text-muted-foreground">
           <p>
             Mostrando{" "}
@@ -1209,9 +1343,6 @@ export default function Viajes() {
               {pageData.rangeStart}–{pageData.rangeEnd}
             </span>{" "}
             de <span className="text-foreground font-medium">{pageData.total}</span>
-            {pageData.total !== trips.length ? (
-              <span className="text-muted-foreground"> (catálogo: {trips.length})</span>
-            ) : null}
           </p>
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">

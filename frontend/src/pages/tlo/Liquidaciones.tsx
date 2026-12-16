@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useTlo } from "@/context/TloContext";
+import { useCatalogs } from "@/context/TloContext";
 import { useAuth } from "@/context/AuthContext";
 import type { SettlementSummary } from "@/lib/calc";
 import { startOfWeek, endOfWeek, startOfMonth, endOfMonth, fmtDate, fmtMXN, fmtNumber, isoDay } from "@/lib/format";
@@ -8,8 +8,9 @@ import { weekRowCountsInPayroll } from "@/lib/weekSettlement";
 import { downloadSettlementPdf, loadPdfLogoDataUrl } from "@/lib/settlementPdf";
 import { settlementSummaryWithClientNames } from "@/lib/clientDisplayName";
 import { resolveSettlementDriver, snapshotToPdfSummary, applyTripInclusions, applySettlementFlete, buildTripInclusionsFromTrips, buildLiveTripInclusionsFromTrips, buildFleteLiquidacionFromTrips, tripInclusionsPayload, fleteLiquidacionPayload, enrichSnapshotTripRoutes, overlayLiveComisionOverrides } from "@/lib/settlementSnapshot";
-import { apiFetch, readJson } from "@/lib/api";
-import type { Driver, DiscountType, CompensationType, SettlementRecord, SettlementSummaryApi, WeekSettlementSummaryApi, WeekSettlementEstado, WeekSettlementRow } from "@/types/tlo";
+import { apiFetch, hasApiConfigured, readJson } from "@/lib/api";
+import { fetchTripsByIds } from "@/lib/tloApi";
+import type { Driver, DiscountType, CompensationType, SettlementRecord, SettlementSummaryApi, Trip, WeekSettlementSummaryApi, WeekSettlementEstado, WeekSettlementRow } from "@/types/tlo";
 import { SettlementSummaryPanel } from "@/components/tlo/SettlementSummaryPanel";
 import { WeekSummaryExportDialog } from "@/components/tlo/WeekSummaryExportDialog";
 import { DriverAccountPanel } from "@/components/tlo/DriverAccountPanel";
@@ -65,7 +66,7 @@ const clampDate = (day: string, inicio: string, fin: string) => {
 
 export default function Liquidaciones() {
   const nav = useNavigate();
-  const { drivers, trucks, trips, clients } = useTlo();
+  const { drivers, trucks, trips, clients } = useCatalogs(["drivers", "trucks", "clients"]);
   const { tenant, hasApiSession, permissions, user } = useAuth();
   const canClose = permissions.includes("liquidaciones.cerrar");
   const canCancel = user?.role === "admin";
@@ -95,6 +96,38 @@ export default function Liquidaciones() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [weekExportOpen, setWeekExportOpen] = useState(false);
   const [usarAlias, setUsarAlias] = useState(false);
+  const [routeTrips, setRouteTrips] = useState<Trip[]>([]);
+  const routeScopeKey = useMemo(() => {
+    const ids = new Set<string>();
+    for (const row of summary?.trips ?? []) if (row.id) ids.add(row.id);
+    for (const row of viewingHistory?.snapshot?.trips ?? []) if (row.id) ids.add(row.id);
+    return [...ids].sort().join(",");
+  }, [summary, viewingHistory]);
+
+  useEffect(() => {
+    if (!hasApiConfigured() || !hasApiSession) {
+      setRouteTrips(trips);
+      return;
+    }
+    const ids = routeScopeKey ? routeScopeKey.split(",") : [];
+    if (ids.length === 0) {
+      setRouteTrips([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchTripsByIds(ids)
+      .then((rows) => {
+        if (!cancelled) setRouteTrips(rows);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setRouteTrips([]);
+        toast.error(e instanceof Error ? e.message : "No se pudieron cargar las rutas de la liquidación");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [routeScopeKey, trips, hasApiSession]);
 
   const defaultFechaEnPeriodo = () => clampDate(isoDay(today), inicio, fin);
   const [advForm, setAdvForm] = useState({ monto: 0, fecha: defaultFechaEnPeriodo(), descripcion: "" });
@@ -721,7 +754,16 @@ export default function Liquidaciones() {
       toast.error("No hay datos para generar el PDF");
       return;
     }
-    const enriched = enrichSnapshotTripRoutes(record.snapshot, trips);
+    let catalog = trips;
+    if (hasApiConfigured() && hasApiSession) {
+      try {
+        catalog = await fetchTripsByIds(record.snapshot.trips.map((row) => row.id));
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "No se pudieron cargar las rutas de la liquidación");
+        return;
+      }
+    }
+    const enriched = enrichSnapshotTripRoutes(record.snapshot, catalog);
     const recordDriver = resolveSettlementDriver(enriched, drivers);
     if (!recordDriver) {
       toast.error("Operador no encontrado");
@@ -748,16 +790,16 @@ export default function Liquidaciones() {
   const effectiveSummary = useMemo(() => {
     if (!summary || !driver) return null;
     const withComision =
-      summarySource === "snapshot" ? summary : overlayLiveComisionOverrides(summary, trips);
+      summarySource === "snapshot" ? summary : overlayLiveComisionOverrides(summary, routeTrips);
     const base =
       summarySource === "snapshot" ? withComision : applyTripInclusions(withComision, driver, tripInclusions);
     return applySettlementFlete(base, fleteLiquidacion);
-  }, [summary, driver, tripInclusions, summarySource, fleteLiquidacion, trips]);
+  }, [summary, driver, tripInclusions, summarySource, fleteLiquidacion, routeTrips]);
 
   const summaryForPdf = useMemo(() => {
     if (!effectiveSummary) return null;
-    return snapshotToPdfSummary(enrichSnapshotTripRoutes(effectiveSummary, trips));
-  }, [effectiveSummary, trips]);
+    return snapshotToPdfSummary(enrichSnapshotTripRoutes(effectiveSummary, routeTrips));
+  }, [effectiveSummary, routeTrips]);
 
   const viewingHistoryDriver = viewingHistory?.snapshot
     ? resolveSettlementDriver(viewingHistory.snapshot, drivers)
@@ -765,8 +807,8 @@ export default function Liquidaciones() {
 
   const viewingHistorySummary = useMemo(() => {
     if (!viewingHistory?.snapshot) return null;
-    return enrichSnapshotTripRoutes(viewingHistory.snapshot, trips);
-  }, [viewingHistory, trips]);
+    return enrichSnapshotTripRoutes(viewingHistory.snapshot, routeTrips);
+  }, [viewingHistory, routeTrips]);
 
   return (
     <div className="space-y-4">

@@ -781,6 +781,33 @@ export interface DocumentDashboardSummary {
   }[];
 }
 
+export interface WeekDashboardNegative {
+  id: string;
+  folio: string;
+  ruta: string;
+  cliente: string;
+  operador: string;
+  unidad: string;
+  ingreso: number;
+  costo: number;
+  utilidad: number;
+  margen: number;
+}
+
+export interface WeekDashboard {
+  en_curso: number;
+  cerrados: number;
+  ingresos: number;
+  costos: number;
+  utilidad: number;
+  margen: number;
+  negativos: WeekDashboardNegative[];
+  utilidad_por_dia: { fecha: string; utilidad: number }[];
+  operadores_activos: number;
+  flota: { activo: number; taller: number; baja: number; total: number };
+  en_curso_recientes: Trip[];
+}
+
 export interface Client {
   id: string;
   razon_social: string;
@@ -1062,6 +1089,12 @@ export interface Trip {
   notas?: string;
   included?: boolean;
   en_periodo?: boolean;
+  km_recorridos?: number;
+  /** Utilidad y margen calculados en el listado del servidor. */
+  utilidad?: number;
+  margen_pct?: number;
+  /** Número económico incluido en el listado, para no esperar el catálogo de unidades. */
+  truck_numero?: string;
   statuses: TripStatusRef[];
   fuel: FuelLoad[];
   expenses: Expense[];

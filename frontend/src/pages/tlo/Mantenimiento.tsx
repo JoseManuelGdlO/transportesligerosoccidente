@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useTlo } from "@/context/TloContext";
+import { useCatalogs } from "@/context/TloContext";
 import { useAuth } from "@/context/AuthContext";
 import { apiFetch, readJson } from "@/lib/api";
 import {
@@ -294,7 +294,7 @@ function FacturaThumb({
 }
 
 export default function Mantenimiento() {
-  const { trucks } = useTlo();
+  const { trucks } = useCatalogs(["trucks"]);
   const { hasPermission } = useAuth();
   const canEdit = hasPermission("catalogos.editar");
   const navigate = useNavigate();
