@@ -1,34 +1,50 @@
 import path from "node:path";
 import { z } from "zod";
 import type { Request, Response } from "express";
-import { Trip } from "../models";
 import { asyncHandler } from "../utils/asyncHandler";
 import { tripToJson, fuelToJson, expenseToJson } from "../utils/serialize";
 import * as tripService from "../services/tripService";
+import { listTripsPage, type TripListParams } from "../services/tripListService";
 import * as maintenanceService from "../services/maintenanceService";
 import { applyModalidadPersistencia, MODALIDADES_COBRO } from "../types/modalidadCobro";
 
 const tid = (req: Request) => req.user!.tenantId;
 
+function queryString(value: unknown): string | undefined {
+  if (Array.isArray(value)) return typeof value[0] === "string" ? value[0] : undefined;
+  return typeof value === "string" ? value : undefined;
+}
+
 export const listTrips = asyncHandler(async (req: Request, res: Response) => {
-  const rows = await Trip.findAll({
-    where: { tenant_id: tid(req) },
-    order: [["fecha_salida", "DESC"]],
-    include: [
-      {
-        association: "fuel",
-        include: [{ association: "FuelTicket", attributes: ["id", "prorrateo_confirmado_at", "es_foraneo"], required: false }],
-      },
-      { association: "expenses" },
-      { association: "paradas" },
-      { association: "statuses", through: { attributes: [] } },
-      { association: "cartasPorte" },
-      { association: "Route", attributes: ["id", "nombre"], required: false },
-      { association: "Driver", attributes: ["id", "nombre"], required: false },
-      { association: "Client", attributes: ["id", "razon_social"], required: false },
-    ],
-  });
-  res.json(rows.map((t) => tripToJson(t)));
+  const q = req.query;
+  const perms = req.user?.permissions ?? [];
+  const canList = perms.includes("viajes.ver");
+  const ids = queryString(q.ids);
+  const view = queryString(q.view);
+  if (!canList && !(ids && !view && perms.includes("liquidaciones.ver"))) {
+    res.status(403).json({ error: "Permiso denegado" });
+    return;
+  }
+  const params: TripListParams = canList
+    ? {
+        page: queryString(q.page),
+        page_size: queryString(q.page_size),
+        q: queryString(q.q),
+        status: queryString(q.status),
+        driver_id: queryString(q.driver_id),
+        truck_id: queryString(q.truck_id),
+        client_id: queryString(q.client_id),
+        tipo_viaje: queryString(q.tipo_viaje),
+        modalidad_cobro: queryString(q.modalidad_cobro),
+        fecha_desde: queryString(q.fecha_desde),
+        fecha_hasta: queryString(q.fecha_hasta),
+        sort: queryString(q.sort),
+        dir: queryString(q.dir),
+        view,
+        ids,
+      }
+    : { ids, page: "1" };
+  res.json(await listTripsPage(tid(req), params));
 });
 
 export const getTrip = asyncHandler(async (req: Request, res: Response) => {
