@@ -10,6 +10,7 @@ import * as clientC from "../controllers/clientController";
 import * as clientUbicacionC from "../controllers/clientUbicacionController";
 import * as routeC from "../controllers/routeController";
 import * as tripC from "../controllers/tripController";
+import * as dashboardC from "../controllers/dashboardController";
 import * as tripStatusC from "../controllers/tripStatusController";
 import * as cartaPorteC from "../controllers/cartaPorteController";
 import * as fiscalC from "../controllers/fiscalController";
@@ -233,7 +234,8 @@ r.post("/trip-statuses", authenticateJwt, requirePermission("catalogos.editar"),
 r.patch("/trip-statuses/:id", authenticateJwt, requirePermission("catalogos.editar"), tripStatusC.updateTripStatus);
 r.delete("/trip-statuses/:id", authenticateJwt, requirePermission("catalogos.editar"), tripStatusC.deleteTripStatus);
 
-r.get("/trips", authenticateJwt, requirePermission("viajes.ver"), tripC.listTrips);
+r.get("/dashboard/semana", authenticateJwt, requirePermission("viajes.ver"), dashboardC.getWeekDashboard);
+r.get("/trips", authenticateJwt, requirePermission("viajes.ver", "liquidaciones.ver"), tripC.listTrips);
 r.get("/trips/:id", authenticateJwt, requirePermission("viajes.ver"), tripC.getTrip);
 r.post("/trips", authenticateJwt, requirePermission("viajes.crear"), tripC.createTrip);
 r.patch("/trips/:id", authenticateJwt, requirePermission("viajes.crear"), tripC.patchTrip);
