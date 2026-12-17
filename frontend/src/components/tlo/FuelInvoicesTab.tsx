@@ -117,6 +117,9 @@ function draftError(body: FuelInvoiceDraftBody): string | null {
   if (!body.supplier_id) return "Elige un proveedor";
   if (!body.folio_proveedor) return "El folio del proveedor es obligatorio";
   if (!body.fecha_emision) return "La fecha de emisión es obligatoria";
+  if (body.subtotal < 0 || body.iva < 0 || body.total < 0) {
+    return "El subtotal, el IVA y el total no pueden ser negativos";
+  }
   if (!totalesCoinciden(body.subtotal, body.iva, body.total)) {
     return "El subtotal más el IVA debe ser igual al total";
   }
@@ -127,10 +130,28 @@ function errorMessage(e: unknown, fallback: string): string {
   return e instanceof Error ? e.message : fallback;
 }
 
-function enqueueMutation(slot: { current: Promise<void> }, task: () => Promise<void>): Promise<void> {
-  const run = slot.current.catch(() => undefined).then(task).catch(() => undefined);
-  slot.current = run;
+// Radix desmonta TabsContent al salir de Facturas. La cadena vive aquí para que
+// la instancia nueva espere el PUT que la instancia muerta ya envió.
+const invoiceWriteChains = new Map<string, Promise<void>>();
+
+function enqueueInvoiceWrite(invoiceId: string, task: () => Promise<void>): Promise<void> {
+  const previous = invoiceWriteChains.get(invoiceId) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(task).catch(() => undefined);
+  invoiceWriteChains.set(invoiceId, run);
   return run;
+}
+
+const invoiceListListeners = new Set<() => void>();
+
+function requestInvoiceListRefresh(): void {
+  for (const listener of invoiceListListeners) listener();
+}
+
+function subscribeInvoiceListRefresh(listener: () => void): () => void {
+  invoiceListListeners.add(listener);
+  return () => {
+    invoiceListListeners.delete(listener);
+  };
 }
 
 type Props = { canCreate: boolean };
@@ -158,7 +179,9 @@ export function FuelInvoicesTab({ canCreate }: Props) {
   const headerSaveGen = useRef(0);
   const ticketMutationGen = useRef(0);
   const conciliateGen = useRef(0);
-  const outstandingMutation = useRef<Promise<void>>(Promise.resolve());
+  const listRequestRef = useRef(0);
+  const mountedRef = useRef(false);
+  const loadListRef = useRef<() => Promise<void>>(async () => {});
   const detailRef = useRef<FuelInvoiceDetail | null>(null);
   const draftRef = useRef(draft);
   const filtersInvoiceId = useRef<string | null>(null);
@@ -184,18 +207,33 @@ export function FuelInvoicesTab({ canCreate }: Props) {
   }, []);
 
   const loadList = async () => {
+    const request = ++listRequestRef.current;
     setLoadingList(true);
     try {
-      setInvoices(await fetchFuelInvoices());
+      const rows = await fetchFuelInvoices();
+      if (request !== listRequestRef.current) return;
+      setInvoices(rows);
     } catch (e) {
+      if (request !== listRequestRef.current) return;
       toast.error(errorMessage(e, "No se pudieron cargar las facturas"));
     } finally {
-      setLoadingList(false);
+      if (request === listRequestRef.current) setLoadingList(false);
     }
   };
+  loadListRef.current = loadList;
 
   useEffect(() => {
-    void loadList();
+    mountedRef.current = true;
+    const refreshIfListed = () => {
+      if (selectedIdRef.current !== null) return;
+      void loadListRef.current();
+    };
+    const unsubscribe = subscribeInvoiceListRefresh(refreshIfListed);
+    refreshIfListed();
+    return () => {
+      mountedRef.current = false;
+      unsubscribe();
+    };
   }, []);
 
   const loadEligible = async (invoiceId: string, filters?: TicketFilters) => {
@@ -250,7 +288,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
     setDetail(null);
     setEligible([]);
     setLoadingDetail(true);
-    return enqueueMutation(outstandingMutation, async () => {
+    return enqueueInvoiceWrite(id, async () => {
       if (request !== detailRequestRef.current || selectedIdRef.current !== id) return;
       try {
         const row = await fetchFuelInvoice(id);
@@ -329,12 +367,13 @@ export function FuelInvoicesTab({ canCreate }: Props) {
   };
 
   const saveHeader = () => {
+    const invoiceId = detailRef.current?.id;
+    if (!invoiceId) return;
     const view = detailRequestRef.current;
-    return enqueueMutation(outstandingMutation, async () => {
+    return enqueueInvoiceWrite(invoiceId, async () => {
       const current = detailRef.current;
-      if (!current || detailRequestRef.current !== view || selectedIdRef.current !== current.id) return;
+      if (!current || current.id !== invoiceId || detailRequestRef.current !== view || selectedIdRef.current !== invoiceId) return;
       if (current.estatus !== "borrador") return;
-      const invoiceId = current.id;
       const body = toBody(draftRef.current);
       const problem = draftError(body);
       if (problem) {
@@ -360,13 +399,16 @@ export function FuelInvoicesTab({ canCreate }: Props) {
 
   const addTicket = (ticketId: string) => {
     if (!canCreate) return;
+    const invoiceId = detailRef.current?.id;
+    if (!invoiceId) return;
     const view = detailRequestRef.current;
-    return enqueueMutation(outstandingMutation, async () => {
+    const eligibleAtClick = eligibleRequestRef.current;
+    const filtersAtClick = { truckId, folio, inicio, fin };
+    return enqueueInvoiceWrite(invoiceId, async () => {
       const current = detailRef.current;
-      if (!current || detailRequestRef.current !== view || selectedIdRef.current !== current.id) return;
+      if (!current || current.id !== invoiceId || detailRequestRef.current !== view || selectedIdRef.current !== invoiceId) return;
       if (current.estatus !== "borrador") return;
       if (current.seleccionados.some((row) => row.fuel_ticket_id === ticketId)) return;
-      const invoiceId = current.id;
       const ids = current.seleccionados.map((row) => row.fuel_ticket_id);
       const generation = ++ticketMutationGen.current;
       setBusyTicketId(ticketId);
@@ -374,7 +416,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
         const next = await setFuelInvoiceTickets(invoiceId, [...ids, ticketId]);
         if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
         remember(next);
-        await loadEligible(invoiceId);
+        if (eligibleRequestRef.current === eligibleAtClick) await loadEligible(invoiceId, filtersAtClick);
       } catch (e) {
         if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
         toast.error(errorMessage(e, "No se pudo agregar el folio"));
@@ -388,13 +430,16 @@ export function FuelInvoicesTab({ canCreate }: Props) {
 
   const removeTicket = (ticketId: string) => {
     if (!canCreate) return;
+    const invoiceId = detailRef.current?.id;
+    if (!invoiceId) return;
     const view = detailRequestRef.current;
-    return enqueueMutation(outstandingMutation, async () => {
+    const eligibleAtClick = eligibleRequestRef.current;
+    const filtersAtClick = { truckId, folio, inicio, fin };
+    return enqueueInvoiceWrite(invoiceId, async () => {
       const current = detailRef.current;
-      if (!current || detailRequestRef.current !== view || selectedIdRef.current !== current.id) return;
+      if (!current || current.id !== invoiceId || detailRequestRef.current !== view || selectedIdRef.current !== invoiceId) return;
       if (current.estatus !== "borrador") return;
       if (!current.seleccionados.some((row) => row.fuel_ticket_id === ticketId)) return;
-      const invoiceId = current.id;
       const ids = current.seleccionados
         .map((row) => row.fuel_ticket_id)
         .filter((ticket) => ticket !== ticketId);
@@ -404,7 +449,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
         const next = await setFuelInvoiceTickets(invoiceId, ids);
         if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
         remember(next);
-        await loadEligible(invoiceId);
+        if (eligibleRequestRef.current === eligibleAtClick) await loadEligible(invoiceId, filtersAtClick);
       } catch (e) {
         if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
         toast.error(errorMessage(e, "No se pudo quitar el folio"));
@@ -418,18 +463,21 @@ export function FuelInvoicesTab({ canCreate }: Props) {
 
   const conciliar = () => {
     if (!canCreate) return;
+    const invoiceId = detailRef.current?.id;
+    if (!invoiceId) return;
     const view = detailRequestRef.current;
-    return enqueueMutation(outstandingMutation, async () => {
+    return enqueueInvoiceWrite(invoiceId, async () => {
       const current = detailRef.current;
-      if (!current || detailRequestRef.current !== view || selectedIdRef.current !== current.id) return;
+      if (!current || current.id !== invoiceId || detailRequestRef.current !== view || selectedIdRef.current !== invoiceId) return;
       if (!current.cuadre.puedeConciliar) return;
       if (!sameDraft(draftRef.current, draftFromDetail(current))) return;
-      const invoiceId = current.id;
       const generation = ++conciliateGen.current;
       setConciliating(true);
       try {
         const next = await conciliateFuelInvoice(invoiceId);
-        if (conciliateGen.current !== generation || selectedIdRef.current !== invoiceId) return;
+        const stillCurrent = conciliateGen.current === generation && selectedIdRef.current === invoiceId;
+        if (!stillCurrent || !mountedRef.current) requestInvoiceListRefresh();
+        if (!stillCurrent) return;
         remember(next);
         setEligible([]);
         toast.success("Factura conciliada");
