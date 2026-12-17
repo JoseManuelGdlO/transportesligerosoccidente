@@ -13,6 +13,11 @@ import {
   sequelize,
 } from "../models";
 import { createDocument } from "./accountDocumentService";
+
+// Objeto propio: el export de createDocument es un getter no configurable y el test no puede reemplazarlo.
+export const fuelInvoiceAccounts = {
+  createDocument,
+};
 import { roundMoney } from "./calc";
 import {
   cuadreFactura,
@@ -216,7 +221,7 @@ async function filasPorIds(
   const rows: FuelInvoiceTicketRow[] = [];
   for (const id of ids) {
     const ticket = byId.get(id);
-    if (!ticket) continue;
+    if (!ticket) throw httpError("Ticket no encontrado", 404);
     rows.push(filaDeTicket(ticket, descripcion));
   }
   return rows;
@@ -233,10 +238,18 @@ async function ticketsDeFactura(
   });
   const ids = links.map((link) => link.fuel_ticket_id);
   if (!ids.length) return [];
-  return FuelTicket.findAll({
+  const tickets = await FuelTicket.findAll({
     where: { tenant_id: tenantId, id: { [Op.in]: ids } },
     transaction,
   });
+  const byId = new Map(tickets.map((ticket) => [ticket.id, ticket]));
+  const ordered: FuelTicket[] = [];
+  for (const id of ids) {
+    const ticket = byId.get(id);
+    if (!ticket) throw httpError("Ticket no encontrado", 404);
+    ordered.push(ticket);
+  }
+  return ordered;
 }
 
 function cuadreDe(invoice: { total: string }, tickets: { importe_total: string }[]): ConciliacionCuadre {
@@ -252,19 +265,30 @@ function rechazarVerde(cuadre: ConciliacionCuadre): void {
   }
 }
 
+function rechazarProveedorDistinto(supplierId: string, tickets: FuelTicket[]): void {
+  for (const ticket of tickets) {
+    if (ticket.supplier_id !== supplierId) {
+      throw httpError(`El folio ${folioVisible(ticket.folio)} no es de este proveedor.`, 400);
+    }
+  }
+}
+
 async function exigirElegibles(
   tenantId: string,
   invoice: FuelSupplierInvoice,
   ticketIds: string[],
+  transaction?: Transaction,
 ): Promise<void> {
   const tickets = await FuelTicket.findAll({
     where: { tenant_id: tenantId, id: { [Op.in]: ticketIds } },
     include: [{ model: FuelLoad, as: "fuelLoads", attributes: ["litros"] }],
+    transaction,
   });
   const byId = new Map(tickets.map((ticket) => [ticket.id, ticket]));
   const links = await FuelSupplierInvoiceTicket.findAll({
     where: { tenant_id: tenantId, fuel_ticket_id: { [Op.in]: ticketIds } },
     include: [{ model: FuelSupplierInvoice, attributes: ["folio_proveedor", "estatus"] }],
+    transaction,
   });
   const linkByTicket = new Map(links.map((link) => [link.fuel_ticket_id, link]));
   const docs = await AccountDocument.findAll({
@@ -275,6 +299,7 @@ async function exigirElegibles(
       estatus: { [Op.ne]: "cancelada" },
     },
     include: [{ model: AccountDocumentPayment, as: "payments", attributes: ["id"] }],
+    transaction,
   });
   const docsByTicket = new Map<string, AccountDocument[]>();
   for (const doc of docs) {
@@ -336,13 +361,21 @@ async function assertCostosDeViajes(
   }
 }
 
-async function folioGastosSiguiente(tenantId: string, transaction: Transaction): Promise<string> {
+async function foliosGastosExistentes(
+  tenantId: string,
+  transaction: Transaction,
+): Promise<string[]> {
   const rows = await FuelSupplierInvoice.findAll({
     where: { tenant_id: tenantId, folio_gastos: { [Op.ne]: null } },
     attributes: ["folio_gastos"],
     transaction,
+    lock: transaction.LOCK.UPDATE,
   });
-  return siguienteFolioGastos(rows.flatMap((row) => (row.folio_gastos ? [row.folio_gastos] : [])));
+  return rows.flatMap((row) => (row.folio_gastos ? [row.folio_gastos] : []));
+}
+
+async function folioGastosSiguiente(tenantId: string, transaction: Transaction): Promise<string> {
+  return siguienteFolioGastos(await foliosGastosExistentes(tenantId, transaction));
 }
 
 async function cancelarCuentasAbiertasSinAbonos(
@@ -356,16 +389,19 @@ async function cancelarCuentasAbiertasSinAbonos(
         tenant_id: tenantId,
         fuel_ticket_id: ticket.id,
         origen: "combustible",
-        estatus: "abierta",
+        estatus: { [Op.ne]: "cancelada" },
       },
       transaction,
+      lock: transaction.LOCK.UPDATE,
     });
     if (!doc) continue;
-    const payments = await AccountDocumentPayment.count({
+    const pagos = await AccountDocumentPayment.findAll({
       where: { tenant_id: tenantId, document_id: doc.id },
+      attributes: ["id"],
       transaction,
+      lock: transaction.LOCK.UPDATE,
     });
-    if (payments > 0) {
+    if (doc.estatus !== "abierta" || pagos.length > 0) {
       throw httpError(
         `El folio ${folioVisible(ticket.folio)} ya tiene una cuenta por pagar con abonos.`,
         400,
@@ -388,13 +424,23 @@ async function marcarConciliada(
     account_document_id: accountDocumentId,
     conciliada_at: new Date(),
   });
+  const guardar = (folio: string) => invoice.update(data(folio), { transaction });
   try {
-    await invoice.update(data(folioGastos), { transaction });
+    await guardar(folioGastos);
+    return;
   } catch (err) {
     if (!esUnico(err)) throw err;
-    const otro = await folioGastosSiguiente(tenantId, transaction);
-    await invoice.update(data(otro), { transaction });
   }
+  const segundo = siguienteFolioGastos([folioGastos]);
+  try {
+    await guardar(segundo);
+    return;
+  } catch (err) {
+    if (!esUnico(err)) throw err;
+  }
+  const tomados = await foliosGastosExistentes(tenantId, transaction);
+  const tercero = siguienteFolioGastos([...tomados, folioGastos, segundo]);
+  await guardar(tercero);
 }
 
 export async function createFuelInvoice(
@@ -424,19 +470,41 @@ export async function updateFuelInvoice(
   id: string,
   input: FuelInvoiceDraftInput,
 ): Promise<FuelInvoiceDetail> {
-  const invoice = await FuelSupplierInvoice.findOne({ where: { id, tenant_id: tenantId } });
-  if (!invoice) throw httpError("Factura no encontrada", 404);
-  if (invoice.estatus !== "borrador") throw httpError("La factura ya está conciliada.", 400);
   assertMontos(input);
   await exigirProveedor(tenantId, input.supplier_id);
   const fields = camposBorrador(input);
   await exigirFolioLibre(tenantId, fields.folio_proveedor, id);
-  try {
-    await invoice.update(fields);
-  } catch (err) {
-    if (esUnico(err)) throw httpError("Conflicto: registro duplicado", 409);
-    throw err;
-  }
+
+  await sequelize.transaction(async (transaction) => {
+    const invoice = await FuelSupplierInvoice.findOne({
+      where: { id, tenant_id: tenantId },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!invoice) throw httpError("Factura no encontrada", 404);
+    if (invoice.estatus !== "borrador") throw httpError("La factura ya está conciliada.", 400);
+    if (fields.supplier_id !== invoice.supplier_id) {
+      const links = await FuelSupplierInvoiceTicket.findAll({
+        where: { tenant_id: tenantId, invoice_id: id },
+        transaction,
+      });
+      if (links.length) {
+        await exigirElegibles(
+          tenantId,
+          { id: invoice.id, supplier_id: fields.supplier_id } as FuelSupplierInvoice,
+          links.map((link) => link.fuel_ticket_id),
+          transaction,
+        );
+      }
+    }
+    try {
+      await invoice.update(fields, { transaction });
+    } catch (err) {
+      if (esUnico(err)) throw httpError("Conflicto: registro duplicado", 409);
+      throw err;
+    }
+  });
+
   return getFuelInvoice(tenantId, id);
 }
 
@@ -533,14 +601,18 @@ export async function setFuelInvoiceTickets(
   invoiceId: string,
   ticketIds: string[],
 ): Promise<FuelInvoiceDetail> {
-  const invoice = await FuelSupplierInvoice.findOne({ where: { id: invoiceId, tenant_id: tenantId } });
-  if (!invoice) throw httpError("Factura no encontrada", 404);
-  if (invoice.estatus !== "borrador") throw httpError("La factura ya está conciliada.", 400);
-
   const ids = unicos(ticketIds);
-  if (ids.length) await exigirElegibles(tenantId, invoice, ids);
 
   await sequelize.transaction(async (transaction) => {
+    const invoice = await FuelSupplierInvoice.findOne({
+      where: { id: invoiceId, tenant_id: tenantId },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!invoice) throw httpError("Factura no encontrada", 404);
+    if (invoice.estatus !== "borrador") throw httpError("La factura ya está conciliada.", 400);
+    if (ids.length) await exigirElegibles(tenantId, invoice, ids, transaction);
+
     await FuelSupplierInvoiceTicket.destroy({
       where: { tenant_id: tenantId, invoice_id: invoiceId },
       transaction,
@@ -582,11 +654,12 @@ export async function conciliateFuelInvoice(tenantId: string, invoiceId: string)
 
     const tickets = await ticketsDeFactura(tenantId, invoiceId, transaction);
     rechazarVerde(cuadreDe(locked, tickets));
+    rechazarProveedorDistinto(locked.supplier_id, tickets);
     await assertCostosDeViajes(tenantId, tickets, transaction);
+    await cancelarCuentasAbiertasSinAbonos(tenantId, tickets, transaction);
 
     const folioGastos = await folioGastosSiguiente(tenantId, transaction);
-    await cancelarCuentasAbiertasSinAbonos(tenantId, tickets, transaction);
-    const dto = await createDocument(
+    const dto = await fuelInvoiceAccounts.createDocument(
       tenantId,
       {
         tipo: "cxp",
