@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCatalogs } from "@/context/TloContext";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -109,6 +109,9 @@ export function FuelInvoicesTab({ canCreate }: Props) {
   const [invoices, setInvoices] = useState<FuelInvoiceListItem[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  const detailRequestRef = useRef(0);
+  const eligibleRequestRef = useRef(0);
   const [detail, setDetail] = useState<FuelInvoiceDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [eligible, setEligible] = useState<FuelInvoiceTicketRow[]>([]);
@@ -154,6 +157,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
   }, []);
 
   const loadEligible = async (invoiceId: string) => {
+    const request = ++eligibleRequestRef.current;
     setLoadingEligible(true);
     try {
       const rows = await fetchEligibleFuelTickets(invoiceId, {
@@ -162,34 +166,45 @@ export function FuelInvoicesTab({ canCreate }: Props) {
         inicio: inicio || undefined,
         fin: fin || undefined,
       });
+      if (request !== eligibleRequestRef.current || selectedIdRef.current !== invoiceId) return;
       setEligible(rows);
     } catch (e) {
+      if (request !== eligibleRequestRef.current || selectedIdRef.current !== invoiceId) return;
       toast.error(errorMessage(e, "No se pudieron cargar los folios"));
     } finally {
-      setLoadingEligible(false);
+      if (request === eligibleRequestRef.current) setLoadingEligible(false);
     }
   };
 
   const openInvoice = async (id: string) => {
+    const request = ++detailRequestRef.current;
+    eligibleRequestRef.current += 1;
+    selectedIdRef.current = id;
     setSelectedId(id);
     setDetail(null);
     setEligible([]);
     setLoadingDetail(true);
     try {
       const row = await fetchFuelInvoice(id);
+      if (request !== detailRequestRef.current || selectedIdRef.current !== id) return;
       setDetail(row);
       setDraft(draftFromDetail(row));
       setLoadingDetail(false);
       if (row.estatus === "borrador") await loadEligible(id);
     } catch (e) {
+      if (request !== detailRequestRef.current || selectedIdRef.current !== id) return;
       toast.error(errorMessage(e, "No se pudo abrir la factura"));
+      selectedIdRef.current = null;
       setSelectedId(null);
     } finally {
-      setLoadingDetail(false);
+      if (request === detailRequestRef.current) setLoadingDetail(false);
     }
   };
 
   const closeDetail = () => {
+    detailRequestRef.current += 1;
+    eligibleRequestRef.current += 1;
+    selectedIdRef.current = null;
     setSelectedId(null);
     setDetail(null);
     setEligible([]);
@@ -218,6 +233,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
       toast.success("Factura registrada");
       setCreateForm(emptyDraft());
       remember(created);
+      selectedIdRef.current = created.id;
       setSelectedId(created.id);
       await loadEligible(created.id);
     } catch (e) {
@@ -401,6 +417,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
                   empty="Sin folios elegibles"
                   actionLabel="Agregar"
                   busyId={busyTicketId}
+                  actionsDisabled={conciliating}
                   onAction={editable ? (id) => void addTicket(id) : undefined}
                 />
               </Card>
@@ -422,7 +439,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
                   </p>
                   {borrador && (
                     <Button
-                      disabled={!detail.cuadre.puedeConciliar || !canCreate || conciliating}
+                      disabled={!detail.cuadre.puedeConciliar || !canCreate || conciliating || busyTicketId != null}
                       onClick={() => void conciliar()}
                     >
                       {conciliating ? "Conciliando…" : "Conciliar"}
@@ -436,6 +453,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
                 empty="Esta factura no tiene folios"
                 actionLabel="Quitar"
                 busyId={busyTicketId}
+                actionsDisabled={conciliating}
                 onAction={editable ? (id) => void removeTicket(id) : undefined}
               />
             </Card>
@@ -654,6 +672,7 @@ function TicketTable({
   empty,
   actionLabel,
   busyId,
+  actionsDisabled = false,
   onAction,
 }: {
   rows: FuelInvoiceTicketRow[];
@@ -661,6 +680,7 @@ function TicketTable({
   empty: string;
   actionLabel: string;
   busyId: string | null;
+  actionsDisabled?: boolean;
   onAction?: (fuelTicketId: string) => void;
 }) {
   const cols = onAction ? 8 : 7;
@@ -702,7 +722,7 @@ function TicketTable({
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={busyId != null}
+                    disabled={busyId != null || actionsDisabled}
                     onClick={() => onAction(row.fuel_ticket_id)}
                   >
                     {actionLabel}
