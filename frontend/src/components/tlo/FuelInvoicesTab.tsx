@@ -307,7 +307,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
   };
 
   const saveHeader = async () => {
-    if (!detail) return;
+    if (!detail || busyTicketId != null) return;
     const invoiceId = detail.id;
     const body = toBody(draft);
     const problem = draftError(body);
@@ -319,12 +319,12 @@ export function FuelInvoicesTab({ canCreate }: Props) {
     setSaving(true);
     try {
       const next = await updateFuelInvoice(invoiceId, body);
-      if (selectedIdRef.current !== invoiceId) return;
+      if (headerSaveGen.current !== generation || selectedIdRef.current !== invoiceId) return;
       toast.success("Factura actualizada");
       remember(next);
       if (next.estatus === "borrador") await loadEligible(invoiceId);
     } catch (e) {
-      if (selectedIdRef.current !== invoiceId) return;
+      if (headerSaveGen.current !== generation || selectedIdRef.current !== invoiceId) return;
       toast.error(errorMessage(e, "No se pudo guardar la factura"));
     } finally {
       if (headerSaveGen.current === generation) setSaving(false);
@@ -332,18 +332,18 @@ export function FuelInvoicesTab({ canCreate }: Props) {
   };
 
   const addTicket = async (ticketId: string) => {
-    if (!detail || !canCreate) return;
+    if (!detail || !canCreate || saving) return;
     const invoiceId = detail.id;
     const ids = detail.seleccionados.map((row) => row.fuel_ticket_id);
     const generation = ++ticketMutationGen.current;
     setBusyTicketId(ticketId);
     try {
       const next = await setFuelInvoiceTickets(invoiceId, [...ids, ticketId]);
-      if (selectedIdRef.current !== invoiceId) return;
+      if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
       remember(next);
       await loadEligible(invoiceId);
     } catch (e) {
-      if (selectedIdRef.current !== invoiceId) return;
+      if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
       toast.error(errorMessage(e, "No se pudo agregar el folio"));
     } finally {
       if (ticketMutationGen.current === generation) {
@@ -353,7 +353,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
   };
 
   const removeTicket = async (ticketId: string) => {
-    if (!detail || !canCreate) return;
+    if (!detail || !canCreate || saving) return;
     const invoiceId = detail.id;
     const ids = detail.seleccionados
       .map((row) => row.fuel_ticket_id)
@@ -362,11 +362,11 @@ export function FuelInvoicesTab({ canCreate }: Props) {
     setBusyTicketId(ticketId);
     try {
       const next = await setFuelInvoiceTickets(invoiceId, ids);
-      if (selectedIdRef.current !== invoiceId) return;
+      if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
       remember(next);
       await loadEligible(invoiceId);
     } catch (e) {
-      if (selectedIdRef.current !== invoiceId) return;
+      if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
       toast.error(errorMessage(e, "No se pudo quitar el folio"));
     } finally {
       if (ticketMutationGen.current === generation) {
@@ -383,18 +383,19 @@ export function FuelInvoicesTab({ canCreate }: Props) {
     setConciliating(true);
     try {
       const next = await conciliateFuelInvoice(invoiceId);
-      if (selectedIdRef.current !== invoiceId) return;
+      if (conciliateGen.current !== generation || selectedIdRef.current !== invoiceId) return;
       remember(next);
       setEligible([]);
       toast.success("Factura conciliada");
       try {
+        if (conciliateGen.current !== generation || selectedIdRef.current !== invoiceId) return;
         await downloadFuelInvoiceGastosPdf(next.id, next.folio_gastos ?? "");
       } catch (e) {
-        if (selectedIdRef.current !== invoiceId) return;
+        if (conciliateGen.current !== generation || selectedIdRef.current !== invoiceId) return;
         toast.error(errorMessage(e, "No se pudo descargar el PDF"));
       }
     } catch (e) {
-      if (selectedIdRef.current !== invoiceId) return;
+      if (conciliateGen.current !== generation || selectedIdRef.current !== invoiceId) return;
       toast.error(errorMessage(e, "No se pudo conciliar la factura"));
     } finally {
       if (conciliateGen.current === generation) setConciliating(false);
@@ -453,7 +454,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
               {editable ? (
                 <>
                   {fields}
-                  <Button onClick={() => void saveHeader()} disabled={saving}>
+                  <Button onClick={() => void saveHeader()} disabled={saving || busyTicketId != null}>
                     {saving ? "Guardando…" : "Guardar"}
                   </Button>
                 </>
@@ -503,7 +504,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
                   empty="Sin folios elegibles"
                   actionLabel="Agregar"
                   busyId={busyTicketId}
-                  actionsDisabled={conciliating}
+                  actionsDisabled={conciliating || saving}
                   onAction={editable ? (id) => void addTicket(id) : undefined}
                 />
               </Card>
@@ -545,7 +546,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
                 empty="Esta factura no tiene folios"
                 actionLabel="Quitar"
                 busyId={busyTicketId}
-                actionsDisabled={conciliating}
+                actionsDisabled={conciliating || saving}
                 onAction={editable ? (id) => void removeTicket(id) : undefined}
               />
             </Card>
@@ -705,6 +706,25 @@ function InvoiceFields({
   );
 }
 
+const MONEY_INPUT = /^-?\d*\.?\d{0,2}$/;
+
+function moneyDraft(raw: string): { keep: boolean; inProgress: boolean; amount: number | null } {
+  if (raw === "") return { keep: true, inProgress: false, amount: 0 };
+  if (!MONEY_INPUT.test(raw)) return { keep: false, inProgress: false, amount: null };
+  if (raw === "-" || raw === "." || raw === "-." || raw.endsWith(".")) {
+    const prefix = raw.endsWith(".") ? raw.slice(0, -1) : "";
+    const parsed = prefix === "" || prefix === "-" ? null : Number(prefix);
+    return {
+      keep: true,
+      inProgress: true,
+      amount: parsed != null && Number.isFinite(parsed) ? parsed : null,
+    };
+  }
+  const amount = Number(raw);
+  if (!Number.isFinite(amount)) return { keep: false, inProgress: false, amount: null };
+  return { keep: true, inProgress: false, amount };
+}
+
 function MoneyField({
   label,
   value,
@@ -716,15 +736,39 @@ function MoneyField({
   disabled: boolean;
   onChange: (value: number) => void;
 }) {
+  const [text, setText] = useState<string | null>(null);
+  const emitted = useRef(value);
+
+  useEffect(() => {
+    if (value === emitted.current) return;
+    emitted.current = value;
+    setText(null);
+  }, [value]);
+
   return (
     <div className="space-y-1">
       <Label>{label}</Label>
       <Input
-        type="number"
-        step="0.01"
-        value={value}
+        inputMode="decimal"
+        value={text ?? String(value)}
         disabled={disabled}
-        onChange={(e) => onChange(e.target.value === "" ? 0 : Number(e.target.value))}
+        onBlur={() => setText(null)}
+        onChange={(e) => {
+          const raw = e.target.value;
+          if (raw === "") {
+            setText(null);
+            emitted.current = 0;
+            onChange(0);
+            return;
+          }
+          const draft = moneyDraft(raw);
+          if (!draft.keep) return;
+          const showText = draft.inProgress || (draft.amount != null && raw !== String(draft.amount));
+          setText(showText ? raw : null);
+          if (draft.amount == null) return;
+          emitted.current = draft.amount;
+          onChange(draft.amount);
+        }}
       />
     </div>
   );
