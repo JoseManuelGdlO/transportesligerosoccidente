@@ -319,7 +319,6 @@ export async function addFuel(
   });
 
   let load: Awaited<ReturnType<typeof FuelLoad.create>>;
-  let ticket: Awaited<ReturnType<typeof FuelTicket.create>>;
   try {
     const result = await sequelize.transaction(async (t) => {
       const createdTicket = await FuelTicket.create(
@@ -382,7 +381,6 @@ export async function addFuel(
       return { load: createdLoad, ticket: createdTicket };
     });
     load = result.load;
-    ticket = result.ticket;
   } catch (e) {
     const err = e as Error & { name?: string; parent?: { code?: string } };
     if (
@@ -392,16 +390,6 @@ export async function addFuel(
       throw httpError("Ya existe un ticket similar para esta unidad, fecha, odómetro y litros", 409);
     }
     throw e;
-  }
-
-  try {
-    const { upsertFromFuelTicket } = await import("./accountDocumentService");
-    await upsertFromFuelTicket(ticket);
-  } catch (syncErr) {
-    console.warn(
-      "[trip] Ticket de combustible creado pero falló sync de documento CXP:",
-      syncErr instanceof Error ? syncErr.message : syncErr,
-    );
   }
 
   return load;

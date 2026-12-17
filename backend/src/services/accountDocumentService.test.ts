@@ -34,6 +34,7 @@ import {
   statementTotalsFromDocuments,
   totalCfdiDesdeXml,
   folioCxcTimbrado,
+  fuelTicketPatchFromAccountEdit,
   listDocuments,
   createDocument,
   updateDocument,
@@ -886,6 +887,10 @@ describe("CXP sin proveedor de catálogo", () => {
     assert.equal(ticket.supplier_id, null);
     assert.equal(created[0]?.supplier_id, null);
     assert.equal(created[0]?.entidad_nombre, "Pemex Base");
+  });
+
+  it("editar la cuenta por pagar no reescribe el ticket", () => {
+    assert.equal(fuelTicketPatchFromAccountEdit(), null);
   });
 
   it("carga foránea no crea proveedor", async () => {

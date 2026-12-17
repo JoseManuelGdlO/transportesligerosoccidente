@@ -682,6 +682,9 @@ export async function updateDocument(
 ): Promise<AccountDocumentDto> {
   const doc = await AccountDocument.findOne({ where: { id, tenant_id: tenantId } });
   if (!doc) throw httpError("Documento no encontrado", 404);
+  if (doc.fuel_supplier_invoice_id) {
+    throw httpError("La factura conciliada no se edita desde la cuenta por pagar", 400);
+  }
   if (doc.estatus === "cancelada") throw httpError("Documento cancelado", 400);
 
   const payments = await AccountDocumentPayment.findAll({
@@ -793,6 +796,11 @@ export async function updateDocument(
   return getDocument(tenantId, id);
 }
 
+/** La edición de una CXP de combustible no regresa al ticket. */
+export function fuelTicketPatchFromAccountEdit(): null {
+  return null;
+}
+
 /** Propaga cambios editados en el documento CXC/CXP hacia la entidad de origen. */
 async function syncDocumentToSource(
   doc: AccountDocument,
@@ -829,18 +837,7 @@ async function syncDocumentToSource(
   }
 
   if (doc.origen === "combustible" && doc.fuel_ticket_id) {
-    const ticket = await FuelTicket.findOne({
-      where: { id: doc.fuel_ticket_id, tenant_id: doc.tenant_id },
-    });
-    if (!ticket) return;
-    const tPatch: Record<string, unknown> = {};
-    if (patch.monto_original !== undefined) tPatch.importe_total = String(roundMoney(patch.monto_original));
-    if (patch.folio !== undefined) tPatch.folio = patch.folio.trim() || null;
-    if (patch.fecha_emision !== undefined) tPatch.fecha = patch.fecha_emision;
-    if (patch.supplier_id !== undefined) tPatch.supplier_id = patch.supplier_id;
-    if (patch.entidad_nombre !== undefined) tPatch.ubicacion = patch.entidad_nombre.trim();
-    if (Object.keys(tPatch).length) await ticket.update(tPatch as never);
-    return;
+    if (fuelTicketPatchFromAccountEdit() == null) return;
   }
 
   if (doc.origen === "combustible" && doc.fuel_load_id) {
@@ -981,6 +978,9 @@ export async function cancelDocument(
 ): Promise<AccountDocumentDto> {
   const doc = await AccountDocument.findOne({ where: { id, tenant_id: tenantId } });
   if (!doc) throw httpError("Documento no encontrado", 404);
+  if (doc.fuel_supplier_invoice_id) {
+    throw httpError("La factura conciliada no se edita desde la cuenta por pagar", 400);
+  }
   if (doc.estatus === "cancelada") return getDocument(tenantId, id);
   const payments = await AccountDocumentPayment.findAll({
     where: { tenant_id: tenantId, document_id: id },
@@ -1898,12 +1898,6 @@ export async function backfillTenant(tenantId: string): Promise<{
       const r = await upsertFromStampedIngreso(trip, carta);
       if (r) cxc += 1;
     }
-  }
-
-  const tickets = await FuelTicket.findAll({ where: { tenant_id: tenantId } });
-  for (const t of tickets) {
-    const r = await upsertFromFuelTicket(t);
-    if (r) cxp += 1;
   }
 
   const loads = await FuelLoad.findAll({

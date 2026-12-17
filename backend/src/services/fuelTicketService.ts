@@ -101,16 +101,6 @@ export async function createFuelTicket(tenantId: string, input: FuelTicketInput)
     external_id: input.external_id ?? null,
     supplier_id: input.supplier_id ?? null,
   } as never);
-  try {
-    const { upsertFromFuelTicket } = await import("./accountDocumentService");
-    await upsertFromFuelTicket(row);
-  } catch (syncErr) {
-    // Ticket ya creado; no fallar la operación por sync de CXP
-    console.warn(
-      "[fuelTicket] Ticket creado pero falló sync de documento CXP:",
-      syncErr instanceof Error ? syncErr.message : syncErr,
-    );
-  }
   return row;
 }
 
@@ -150,15 +140,6 @@ export async function updateFuelTicket(tenantId: string, id: string, patch: Part
   } as never);
 
   const updated = await getFuelTicketOrThrow(tenantId, id);
-  try {
-    const { upsertFromFuelTicket } = await import("./accountDocumentService");
-    await upsertFromFuelTicket(updated);
-  } catch (syncErr) {
-    console.warn(
-      "[fuelTicket] Ticket actualizado pero falló sync de documento CXP:",
-      syncErr instanceof Error ? syncErr.message : syncErr,
-    );
-  }
   return updated;
 }
 
