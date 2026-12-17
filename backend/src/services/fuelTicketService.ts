@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Op } from "sequelize";
-import { FuelTicket, Truck } from "../models";
+import { FuelSupplierInvoice, FuelSupplierInvoiceTicket, FuelTicket, Truck } from "../models";
+import { assertLinkAllowsMutation } from "./fuelInvoiceTicketGuard";
 import type { FuelTicketOrigen } from "../models/FuelTicket";
 
 export type FuelTicketInput = {
@@ -145,5 +146,19 @@ export async function updateFuelTicket(tenantId: string, id: string, patch: Part
 
 export async function deleteFuelTicket(tenantId: string, id: string) {
   const row = await getFuelTicketOrThrow(tenantId, id);
+  const link = await FuelSupplierInvoiceTicket.findOne({
+    where: { tenant_id: tenantId, fuel_ticket_id: id },
+    include: [{ model: FuelSupplierInvoice, attributes: ["folio_proveedor", "estatus"] }],
+  });
+  const invoice = link?.FuelSupplierInvoice;
+  assertLinkAllowsMutation(
+    invoice
+      ? {
+          folio: row.folio,
+          folioProveedor: invoice.folio_proveedor,
+          estatus: invoice.estatus,
+        }
+      : null,
+  );
   await row.destroy();
 }

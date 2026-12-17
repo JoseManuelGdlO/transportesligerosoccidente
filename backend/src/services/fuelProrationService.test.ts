@@ -3,6 +3,7 @@ import { describe, it, mock } from "node:test";
 import {
   FuelLoad,
   FuelProrationAssignment,
+  FuelSupplierInvoiceTicket,
   FuelTicket,
   Trip,
   sequelize,
@@ -829,6 +830,7 @@ describe("reopenTicketProration", () => {
     const fuelLoadDestroy = mock.method(FuelLoad, "destroy", async () => 1);
     const assignmentUpdate = mock.method(FuelProrationAssignment, "update", async () => [1] as never);
     const ticketFindOne = mock.method(FuelTicket, "findOne", async () => ticket as never);
+    const invoiceLinkFindOne = mock.method(FuelSupplierInvoiceTicket, "findOne", async () => null);
     const transaction = mock.method(sequelize, "transaction", async (fn: (t: unknown) => Promise<void>) => {
       await fn({ tx: true });
     });
@@ -852,6 +854,7 @@ describe("reopenTicketProration", () => {
     fuelLoadDestroy.mock.restore();
     assignmentUpdate.mock.restore();
     ticketFindOne.mock.restore();
+    invoiceLinkFindOne.mock.restore();
     transaction.mock.restore();
   });
 
@@ -890,6 +893,7 @@ describe("deleteConfirmedTicketProration", () => {
     const fuelLoadDestroy = mock.method(FuelLoad, "destroy", async () => 1);
     const assignmentDestroy = mock.method(FuelProrationAssignment, "destroy", async () => 2);
     const ticketFindOne = mock.method(FuelTicket, "findOne", async () => ticket as never);
+    const invoiceLinkFindOne = mock.method(FuelSupplierInvoiceTicket, "findOne", async () => null);
     const transaction = mock.method(sequelize, "transaction", async (fn: (t: unknown) => Promise<void>) => {
       await fn({ tx: true });
     });
@@ -907,6 +911,7 @@ describe("deleteConfirmedTicketProration", () => {
     fuelLoadDestroy.mock.restore();
     assignmentDestroy.mock.restore();
     ticketFindOne.mock.restore();
+    invoiceLinkFindOne.mock.restore();
     transaction.mock.restore();
   });
 });
