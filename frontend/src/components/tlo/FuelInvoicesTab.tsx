@@ -71,6 +71,34 @@ function draftFromDetail(row: FuelInvoiceDetail): DraftForm {
   };
 }
 
+function sameDraft(a: DraftForm, b: DraftForm): boolean {
+  return (
+    a.supplier_id === b.supplier_id &&
+    a.folio_proveedor === b.folio_proveedor &&
+    a.descripcion === b.descripcion &&
+    a.fecha_emision === b.fecha_emision &&
+    a.fecha_vencimiento === b.fecha_vencimiento &&
+    a.subtotal === b.subtotal &&
+    a.iva === b.iva &&
+    a.total === b.total &&
+    a.proveedor_domicilio === b.proveedor_domicilio
+  );
+}
+
+type TicketFilters = {
+  truckId: string;
+  folio: string;
+  inicio: string;
+  fin: string;
+};
+
+const EMPTY_TICKET_FILTERS: TicketFilters = {
+  truckId: "all",
+  folio: "",
+  inicio: "",
+  fin: "",
+};
+
 function toBody(form: DraftForm): FuelInvoiceDraftBody {
   return {
     supplier_id: form.supplier_id,
@@ -121,6 +149,10 @@ export function FuelInvoicesTab({ canCreate }: Props) {
   const [saving, setSaving] = useState(false);
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
   const [conciliating, setConciliating] = useState(false);
+  const headerSaveGen = useRef(0);
+  const ticketMutationGen = useRef(0);
+  const conciliateGen = useRef(0);
+  const filtersInvoiceId = useRef<string | null>(null);
 
   const [truckId, setTruckId] = useState("all");
   const [folio, setFolio] = useState("");
@@ -156,15 +188,16 @@ export function FuelInvoicesTab({ canCreate }: Props) {
     void loadList();
   }, []);
 
-  const loadEligible = async (invoiceId: string) => {
+  const loadEligible = async (invoiceId: string, filters?: TicketFilters) => {
     const request = ++eligibleRequestRef.current;
+    const current = filters ?? { truckId, folio, inicio, fin };
     setLoadingEligible(true);
     try {
       const rows = await fetchEligibleFuelTickets(invoiceId, {
-        truck_id: truckId !== "all" ? truckId : undefined,
-        folio: folio.trim() || undefined,
-        inicio: inicio || undefined,
-        fin: fin || undefined,
+        truck_id: current.truckId !== "all" ? current.truckId : undefined,
+        folio: current.folio.trim() || undefined,
+        inicio: current.inicio || undefined,
+        fin: current.fin || undefined,
       });
       if (request !== eligibleRequestRef.current || selectedIdRef.current !== invoiceId) return;
       setEligible(rows);
@@ -176,10 +209,32 @@ export function FuelInvoicesTab({ canCreate }: Props) {
     }
   };
 
+  const abandonInvoiceMutations = () => {
+    headerSaveGen.current += 1;
+    ticketMutationGen.current += 1;
+    conciliateGen.current += 1;
+    setSaving(false);
+    setBusyTicketId(null);
+    setConciliating(false);
+  };
+
+  const resetSearchFilters = () => {
+    setTruckId(EMPTY_TICKET_FILTERS.truckId);
+    setFolio(EMPTY_TICKET_FILTERS.folio);
+    setInicio(EMPTY_TICKET_FILTERS.inicio);
+    setFin(EMPTY_TICKET_FILTERS.fin);
+  };
+
   const openInvoice = async (id: string) => {
     const request = ++detailRequestRef.current;
     eligibleRequestRef.current += 1;
+    const differentInvoice = filtersInvoiceId.current !== id;
+    abandonInvoiceMutations();
     selectedIdRef.current = id;
+    if (differentInvoice) {
+      filtersInvoiceId.current = id;
+      resetSearchFilters();
+    }
     setSelectedId(id);
     setDetail(null);
     setEligible([]);
@@ -190,7 +245,9 @@ export function FuelInvoicesTab({ canCreate }: Props) {
       setDetail(row);
       setDraft(draftFromDetail(row));
       setLoadingDetail(false);
-      if (row.estatus === "borrador") await loadEligible(id);
+      if (row.estatus === "borrador") {
+        await loadEligible(id, differentInvoice ? EMPTY_TICKET_FILTERS : undefined);
+      }
     } catch (e) {
       if (request !== detailRequestRef.current || selectedIdRef.current !== id) return;
       toast.error(errorMessage(e, "No se pudo abrir la factura"));
@@ -204,6 +261,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
   const closeDetail = () => {
     detailRequestRef.current += 1;
     eligibleRequestRef.current += 1;
+    abandonInvoiceMutations();
     selectedIdRef.current = null;
     setSelectedId(null);
     setDetail(null);
@@ -227,92 +285,119 @@ export function FuelInvoicesTab({ canCreate }: Props) {
       toast.error(problem);
       return;
     }
+    const generation = ++headerSaveGen.current;
     setSaving(true);
     try {
       const created = await createFuelInvoice(body);
+      if (headerSaveGen.current !== generation || selectedIdRef.current !== null) return;
       toast.success("Factura registrada");
       setCreateForm(emptyDraft());
+      filtersInvoiceId.current = created.id;
+      resetSearchFilters();
       remember(created);
       selectedIdRef.current = created.id;
       setSelectedId(created.id);
-      await loadEligible(created.id);
+      await loadEligible(created.id, EMPTY_TICKET_FILTERS);
     } catch (e) {
+      if (headerSaveGen.current !== generation || selectedIdRef.current !== null) return;
       toast.error(errorMessage(e, "No se pudo crear la factura"));
     } finally {
-      setSaving(false);
+      if (headerSaveGen.current === generation) setSaving(false);
     }
   };
 
   const saveHeader = async () => {
     if (!detail) return;
+    const invoiceId = detail.id;
     const body = toBody(draft);
     const problem = draftError(body);
     if (problem) {
       toast.error(problem);
       return;
     }
+    const generation = ++headerSaveGen.current;
     setSaving(true);
     try {
-      const next = await updateFuelInvoice(detail.id, body);
+      const next = await updateFuelInvoice(invoiceId, body);
+      if (selectedIdRef.current !== invoiceId) return;
       toast.success("Factura actualizada");
       remember(next);
-      if (next.estatus === "borrador") await loadEligible(next.id);
+      if (next.estatus === "borrador") await loadEligible(invoiceId);
     } catch (e) {
+      if (selectedIdRef.current !== invoiceId) return;
       toast.error(errorMessage(e, "No se pudo guardar la factura"));
     } finally {
-      setSaving(false);
+      if (headerSaveGen.current === generation) setSaving(false);
     }
   };
 
   const addTicket = async (ticketId: string) => {
     if (!detail || !canCreate) return;
+    const invoiceId = detail.id;
+    const ids = detail.seleccionados.map((row) => row.fuel_ticket_id);
+    const generation = ++ticketMutationGen.current;
     setBusyTicketId(ticketId);
     try {
-      const ids = detail.seleccionados.map((row) => row.fuel_ticket_id);
-      const next = await setFuelInvoiceTickets(detail.id, [...ids, ticketId]);
+      const next = await setFuelInvoiceTickets(invoiceId, [...ids, ticketId]);
+      if (selectedIdRef.current !== invoiceId) return;
       remember(next);
-      await loadEligible(detail.id);
+      await loadEligible(invoiceId);
     } catch (e) {
+      if (selectedIdRef.current !== invoiceId) return;
       toast.error(errorMessage(e, "No se pudo agregar el folio"));
     } finally {
-      setBusyTicketId(null);
+      if (ticketMutationGen.current === generation) {
+        setBusyTicketId((current) => (current === ticketId ? null : current));
+      }
     }
   };
 
   const removeTicket = async (ticketId: string) => {
     if (!detail || !canCreate) return;
+    const invoiceId = detail.id;
+    const ids = detail.seleccionados
+      .map((row) => row.fuel_ticket_id)
+      .filter((id) => id !== ticketId);
+    const generation = ++ticketMutationGen.current;
     setBusyTicketId(ticketId);
     try {
-      const ids = detail.seleccionados
-        .map((row) => row.fuel_ticket_id)
-        .filter((id) => id !== ticketId);
-      const next = await setFuelInvoiceTickets(detail.id, ids);
+      const next = await setFuelInvoiceTickets(invoiceId, ids);
+      if (selectedIdRef.current !== invoiceId) return;
       remember(next);
-      await loadEligible(detail.id);
+      await loadEligible(invoiceId);
     } catch (e) {
+      if (selectedIdRef.current !== invoiceId) return;
       toast.error(errorMessage(e, "No se pudo quitar el folio"));
     } finally {
-      setBusyTicketId(null);
+      if (ticketMutationGen.current === generation) {
+        setBusyTicketId((current) => (current === ticketId ? null : current));
+      }
     }
   };
 
   const conciliar = async () => {
     if (!detail || !detail.cuadre.puedeConciliar || !canCreate) return;
+    if (!sameDraft(draft, draftFromDetail(detail))) return;
+    const invoiceId = detail.id;
+    const generation = ++conciliateGen.current;
     setConciliating(true);
     try {
-      const next = await conciliateFuelInvoice(detail.id);
+      const next = await conciliateFuelInvoice(invoiceId);
+      if (selectedIdRef.current !== invoiceId) return;
       remember(next);
       setEligible([]);
       toast.success("Factura conciliada");
       try {
         await downloadFuelInvoiceGastosPdf(next.id, next.folio_gastos ?? "");
       } catch (e) {
+        if (selectedIdRef.current !== invoiceId) return;
         toast.error(errorMessage(e, "No se pudo descargar el PDF"));
       }
     } catch (e) {
+      if (selectedIdRef.current !== invoiceId) return;
       toast.error(errorMessage(e, "No se pudo conciliar la factura"));
     } finally {
-      setConciliating(false);
+      if (conciliateGen.current === generation) setConciliating(false);
     }
   };
 
@@ -337,6 +422,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
   if (selectedId) {
     const borrador = detail?.estatus === "borrador";
     const editable = Boolean(borrador && canCreate);
+    const headerDirty = detail != null && !sameDraft(draft, draftFromDetail(detail));
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -439,7 +525,13 @@ export function FuelInvoicesTab({ canCreate }: Props) {
                   </p>
                   {borrador && (
                     <Button
-                      disabled={!detail.cuadre.puedeConciliar || !canCreate || conciliating || busyTicketId != null}
+                      disabled={
+                        !detail.cuadre.puedeConciliar ||
+                        !canCreate ||
+                        conciliating ||
+                        busyTicketId != null ||
+                        headerDirty
+                      }
                       onClick={() => void conciliar()}
                     >
                       {conciliating ? "Conciliando…" : "Conciliar"}
