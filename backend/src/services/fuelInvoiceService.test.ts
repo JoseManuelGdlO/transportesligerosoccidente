@@ -88,7 +88,7 @@ function spyCuenta() {
   return mock.method(
     fuelInvoiceAccounts,
     "createDocument",
-    (async () => ({ id: "acc-1" })) as typeof fuelInvoiceAccounts.createDocument,
+    (async () => ({ id: "acc-1" })) as unknown as typeof fuelInvoiceAccounts.createDocument,
   );
 }
 
@@ -138,7 +138,10 @@ describe("conciliateFuelInvoice", () => {
 
   it("concilia en cero, cancela la cuenta abierta sin abonos y no liga fuel_ticket_id", async () => {
     const invoice = factura();
-    const docUpdate = mock.fn(async () => {});
+    const docUpdate = mock.fn(async (
+      _values: { estatus: string },
+      _options?: { transaction?: unknown },
+    ) => {});
     const doc = { id: "doc-ticket", estatus: "abierta", fuel_ticket_id: "tk-1", update: docUpdate };
     mockTx();
     mock.method(FuelSupplierInvoice, "findOne", async () => invoice);
@@ -169,11 +172,9 @@ describe("conciliateFuelInvoice", () => {
     assert.equal(detail.estatus, "conciliada");
     assert.equal(detail.account_document_id, "acc-1");
     assert.equal(docUpdate.mock.callCount(), 1);
-    assert.deepEqual(docUpdate.mock.calls[0].arguments[0], { estatus: "cancelada" });
-    assert.equal(
-      (docUpdate.mock.calls[0].arguments[1] as { transaction?: unknown }).transaction,
-      tx,
-    );
+    const [valoresCancelacion, opcionesCancelacion] = docUpdate.mock.calls[0].arguments;
+    assert.deepEqual(valoresCancelacion, { estatus: "cancelada" });
+    assert.equal(opcionesCancelacion?.transaction, tx);
     const docQuery = findDoc.mock.calls[0].arguments[0] as {
       lock?: string;
       where?: { origen?: string; fuel_ticket_id?: string; estatus?: unknown };

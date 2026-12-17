@@ -51,6 +51,11 @@ function httpError(message: string, status: number): Error {
   return Object.assign(new Error(message), { status });
 }
 
+function folioVisible(folio: string | null | undefined): string {
+  const limpio = folio?.trim();
+  return limpio ? limpio : "sin folio";
+}
+
 function dinero(valor: number): string {
   return roundMoney(valor).toFixed(2);
 }
@@ -208,7 +213,13 @@ async function lineasDeCargas(tenantId: string, ticketIds: string[], descripcion
   for (const ticketId of ticketIds) {
     for (const carga of porTicket.get(ticketId) ?? []) {
       const viaje = carga.Trip;
-      const asignacion = viaje ? costoPorViaje.get(`${viaje.id}:${ticketId}`) : undefined;
+      const asignacion = costoPorViaje.get(`${carga.trip_id}:${ticketId}`);
+      if (!asignacion) {
+        throw httpError(
+          `El folio ${folioVisible(carga.FuelTicket?.folio)} no tiene asignación para una de sus cargas.`,
+          400,
+        );
+      }
       lineas.push({
         operador: viaje?.Driver?.nombre ?? "",
         unidad: viaje?.Truck?.numero_economico ?? "",
@@ -216,8 +227,8 @@ async function lineasDeCargas(tenantId: string, ticketIds: string[], descripcion
         folioTicket: carga.FuelTicket?.folio ?? "",
         descripcion,
         litros: Number(carga.litros),
-        importe: roundMoney(Number(asignacion?.costo_asignado ?? 0)),
-        km: Number(asignacion?.km_recorridos ?? 0),
+        importe: roundMoney(Number(asignacion.costo_asignado)),
+        km: Number(asignacion.km_recorridos ?? 0),
       });
     }
   }
