@@ -96,6 +96,12 @@ function folioVisible(folio: string | null | undefined): string {
   return limpio ? limpio : "sin folio";
 }
 
+/** `%texto%` con `\`, `%` y `_` literales. Sin esto, LIKE los toma como comodines. */
+function patronFolioContiene(texto: string): string {
+  const escaped = texto.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+  return `%${escaped}%`;
+}
+
 function esUnico(err: unknown): boolean {
   if (err instanceof UniqueConstraintError) return true;
   if (!err || typeof err !== "object") return false;
@@ -241,6 +247,8 @@ async function ticketsDeFactura(
   const tickets = await FuelTicket.findAll({
     where: { tenant_id: tenantId, id: { [Op.in]: ids } },
     transaction,
+    // El cuadre interno usa importe_total y supplier_id. El candado espera a que ese UPDATE confirme.
+    ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}),
   });
   const byId = new Map(tickets.map((ticket) => [ticket.id, ticket]));
   const ordered: FuelTicket[] = [];
@@ -546,7 +554,7 @@ export async function listEligibleFuelTickets(
     prorrateo_confirmado_at: { [Op.ne]: null },
   };
   if (filters.truck_id) where.truck_id = filters.truck_id;
-  if (filters.folio?.trim()) where.folio = { [Op.like]: `%${filters.folio.trim()}%` };
+  if (filters.folio?.trim()) where.folio = { [Op.like]: patronFolioContiene(filters.folio.trim()) };
   if (filters.inicio && filters.fin) {
     where.fecha = { [Op.between]: [filters.inicio, filters.fin] };
   } else if (filters.inicio) {

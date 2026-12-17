@@ -14,6 +14,7 @@ import {
   Supplier,
   Trip,
   Truck,
+  sequelize,
 } from "../models";
 import type { FuelLoad } from "../models/FuelLoad";
 import type { FuelTicket } from "../models/FuelTicket";
@@ -1062,6 +1063,12 @@ const PPD_XML = `<?xml version="1.0"?>
 </cfdi:Comprobante>`;
 
 describe("addPayment y complemento PPD", () => {
+  const tx = { LOCK: { UPDATE: "UPDATE" } };
+
+  beforeEach(() => {
+    mock.method(sequelize, "transaction", async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx));
+  });
+
   afterEach(() => {
     mock.restoreAll();
   });
@@ -1151,13 +1158,20 @@ describe("addPayment y complemento PPD", () => {
         Object.assign(doc, patch);
       },
     };
-    mock.method(AccountDocument, "findOne", async () => doc as never);
+    const findDoc = mock.method(AccountDocument, "findOne", async () => doc as never);
     mock.method(AccountDocumentPayment, "findAll", async () => [] as never);
     const created = mock.method(AccountDocumentPayment, "create", async () => ({ id: "pay-new" }) as never);
 
     const dto = await addPayment("t1", "doc-manual", { monto: 100, fecha: "2026-10-15" });
 
     assert.equal(created.mock.calls.length, 1);
+    const lockedRead = findDoc.mock.calls[0]?.arguments[0] as { lock?: string; transaction?: unknown };
+    assert.equal(lockedRead.lock, "UPDATE");
+    assert.equal(lockedRead.transaction, tx);
+    assert.equal(
+      (created.mock.calls[0]?.arguments[1] as { transaction?: unknown } | undefined)?.transaction,
+      tx,
+    );
     assert.equal(dto.id, "doc-manual");
     assert.equal(dto.origen, "manual");
   });

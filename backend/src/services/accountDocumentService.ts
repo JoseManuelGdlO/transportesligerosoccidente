@@ -15,6 +15,7 @@ import {
   Tenant,
   Trip,
   Truck,
+  sequelize,
 } from "../models";
 import type {
   AccountDocumentEstatus,
@@ -898,12 +899,21 @@ async function refreshDocumentStatus(
   payments: AccountDocumentPayment[],
   t?: Transaction,
 ) {
+  // `doc.estatus` tiene que ser el que se leyó bajo el candado, no uno capturado antes.
   if (doc.estatus === "cancelada") return;
   const saldo = roundMoney(Math.max(0, num(doc.monto_original) - paidTotal(payments)));
   const next: AccountDocumentEstatus = saldo <= 0 ? "pagada" : "abierta";
-  if (doc.estatus !== next) {
-    await doc.update({ estatus: next } as never, { transaction: t });
-  }
+  if (doc.estatus === next) return;
+
+  // Un UPDATE por id revive una cancelación ya confirmada. Solo aplica si la fila
+  // sigue en el estatus leído; abierta no pisa una cancelada.
+  const dondeEstatus: AccountDocumentEstatus = doc.estatus === "abierta" ? "abierta" : doc.estatus;
+  const [affected] = await AccountDocument.update({ estatus: next } as never, {
+    where: { id: doc.id, estatus: dondeEstatus },
+    transaction: t,
+  });
+  if (!affected) return;
+  doc.estatus = next;
 }
 
 export async function addPayment(
@@ -913,62 +923,74 @@ export async function addPayment(
   createdBy?: string,
 ): Promise<AccountDocumentDto> {
   if (data.monto <= 0) throw httpError("El abono debe ser mayor a 0", 400);
-  const doc = await AccountDocument.findOne({
-    where: { id: documentId, tenant_id: tenantId },
-  });
-  if (!doc) throw httpError("Documento no encontrado", 404);
-  if (doc.estatus === "cancelada") throw httpError("Documento cancelado", 400);
 
-  // Provisional: facturas viejas ya cobradas en Sicofi. El abono baja el saldo y no se timbra.
-  let pagoExterno = false;
-  if (doc.origen === "viaje" && doc.tipo === "cxc" && doc.trip_id) {
-    const carta = await cartaPorteDelDocumento(doc, {
-      estatus: "timbrada",
-      tipo_comprobante: "ingreso",
+  await sequelize.transaction(async (t) => {
+    const doc = await AccountDocument.findOne({
+      where: { id: documentId, tenant_id: tenantId },
+      transaction: t,
+      lock: t.LOCK.UPDATE,
     });
-    if (carta?.xml_timbrado) {
-      const snap = parseInvoiceTaxSnapshot(carta.xml_timbrado);
-      if (
-        documentoRequiereComplemento(snap, {
-          tipo: doc.tipo,
-          origen: doc.origen,
-          estatus: doc.estatus,
-          client_id: doc.client_id,
-        })
-      ) {
-        if (!data.sin_timbrar) {
-          throw httpError("Esta factura PPD se cobra con complemento de pago", 400);
+    if (!doc) throw httpError("Documento no encontrado", 404);
+    // Releer bajo el candado: la conciliación puede haber cancelado la fila después de una lectura previa.
+    if (doc.estatus === "cancelada") throw httpError("Documento cancelado", 400);
+
+    // Provisional: facturas viejas ya cobradas en Sicofi. El abono baja el saldo y no se timbra.
+    let pagoExterno = false;
+    if (doc.origen === "viaje" && doc.tipo === "cxc" && doc.trip_id) {
+      const carta = await cartaPorteDelDocumento(doc, {
+        estatus: "timbrada",
+        tipo_comprobante: "ingreso",
+      });
+      if (carta?.xml_timbrado) {
+        const snap = parseInvoiceTaxSnapshot(carta.xml_timbrado);
+        if (
+          documentoRequiereComplemento(snap, {
+            tipo: doc.tipo,
+            origen: doc.origen,
+            estatus: doc.estatus,
+            client_id: doc.client_id,
+          })
+        ) {
+          if (!data.sin_timbrar) {
+            throw httpError("Esta factura PPD se cobra con complemento de pago", 400);
+          }
+          pagoExterno = true;
         }
-        pagoExterno = true;
       }
     }
-  }
 
-  const payments = await AccountDocumentPayment.findAll({
-    where: { tenant_id: tenantId, document_id: documentId },
+    const payments = await AccountDocumentPayment.findAll({
+      where: { tenant_id: tenantId, document_id: documentId },
+      transaction: t,
+    });
+    const saldo = roundMoney(Math.max(0, num(doc.monto_original) - paidTotal(payments)));
+    if (data.monto > saldo + 0.001) {
+      throw httpError(`El abono excede el saldo pendiente (${saldo})`, 400);
+    }
+
+    await AccountDocumentPayment.create(
+      {
+        id: randomUUID(),
+        tenant_id: tenantId,
+        document_id: documentId,
+        monto: String(roundMoney(data.monto)),
+        fecha: data.fecha,
+        nota: pagoExterno
+          ? data.nota?.trim() || "Pago ya registrado en Sicofi"
+          : data.nota?.trim() || null,
+        pago_externo: pagoExterno,
+        created_by: createdBy ?? null,
+      } as never,
+      { transaction: t },
+    );
+
+    const refreshed = await AccountDocumentPayment.findAll({
+      where: { tenant_id: tenantId, document_id: documentId },
+      transaction: t,
+    });
+    await refreshDocumentStatus(doc, refreshed, t);
   });
-  const saldo = roundMoney(Math.max(0, num(doc.monto_original) - paidTotal(payments)));
-  if (data.monto > saldo + 0.001) {
-    throw httpError(`El abono excede el saldo pendiente (${saldo})`, 400);
-  }
 
-  await AccountDocumentPayment.create({
-    id: randomUUID(),
-    tenant_id: tenantId,
-    document_id: documentId,
-    monto: String(roundMoney(data.monto)),
-    fecha: data.fecha,
-    nota: pagoExterno
-      ? data.nota?.trim() || "Pago ya registrado en Sicofi"
-      : data.nota?.trim() || null,
-    pago_externo: pagoExterno,
-    created_by: createdBy ?? null,
-  } as never);
-
-  const refreshed = await AccountDocumentPayment.findAll({
-    where: { tenant_id: tenantId, document_id: documentId },
-  });
-  await refreshDocumentStatus(doc, refreshed);
   return getDocument(tenantId, documentId);
 }
 

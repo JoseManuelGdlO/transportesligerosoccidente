@@ -144,7 +144,7 @@ describe("conciliateFuelInvoice", () => {
     mock.method(FuelSupplierInvoice, "findOne", async () => invoice);
     mock.method(FuelSupplierInvoice, "findAll", async () => []);
     mock.method(FuelSupplierInvoiceTicket, "findAll", async () => [{ fuel_ticket_id: "tk-1" }]);
-    mock.method(FuelTicket, "findAll", async () => [ticketDe()]);
+    const findTickets = mock.method(FuelTicket, "findAll", async () => [ticketDe()]);
     mock.method(FuelProrationAssignment, "findAll", async () => [
       { litros_asignados: "40", costo_asignado: "1000.00" },
     ]);
@@ -161,9 +161,13 @@ describe("conciliateFuelInvoice", () => {
     assert.equal(input.origen, "combustible");
     assert.equal(Object.hasOwn(input, "fuel_ticket_id"), false);
     assert.equal(input.fuel_supplier_invoice_id, "inv-1");
+    assert.equal(input.folio, "R-100");
+    assert.equal(input.supplier_id, "sup-1");
+    assert.equal(input.monto_original, 1000);
     assert.equal(transaction, tx);
     assert.equal(invoice.estatus, "conciliada");
     assert.equal(detail.estatus, "conciliada");
+    assert.equal(detail.account_document_id, "acc-1");
     assert.equal(docUpdate.mock.callCount(), 1);
     assert.deepEqual(docUpdate.mock.calls[0].arguments[0], { estatus: "cancelada" });
     assert.equal(
@@ -178,6 +182,10 @@ describe("conciliateFuelInvoice", () => {
     assert.equal(docQuery.where?.origen, "combustible");
     assert.equal(docQuery.where?.fuel_ticket_id, "tk-1");
     assert.notEqual(docQuery.where?.estatus, "abierta");
+    const ticketQuery = findTickets.mock.calls
+      .map((call) => call.arguments[0] as { lock?: string; transaction?: unknown })
+      .find((query) => query.transaction === tx);
+    assert.equal(ticketQuery?.lock, "UPDATE");
     const payQuery = findPagos.mock.calls[0].arguments[0] as {
       lock?: string;
       where?: { document_id?: string };
