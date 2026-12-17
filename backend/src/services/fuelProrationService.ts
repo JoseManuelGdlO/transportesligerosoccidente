@@ -3,15 +3,13 @@ import { Op, type Transaction } from "sequelize";
 import {
   FuelLoad,
   FuelProrationAssignment,
-  FuelSupplierInvoice,
-  FuelSupplierInvoiceTicket,
   FuelTicket,
   Route,
   Trip,
   Truck,
   sequelize,
 } from "../models";
-import { assertLinkAllowsMutation } from "./fuelInvoiceTicketGuard";
+import { assertTicketNotLinkedToInvoice } from "./fuelInvoiceTicketGuard";
 import {
   getConfirmedTripIdsForTruck,
   getDraftAssignmentsForTruck,
@@ -933,21 +931,7 @@ export async function reopenTicketProration(
   transaction?: Transaction,
 ): Promise<void> {
   const ticket = await getConfirmedTicketOrThrow(tenantId, ticketId, transaction);
-
-  const link = await FuelSupplierInvoiceTicket.findOne({
-    where: { tenant_id: tenantId, fuel_ticket_id: ticketId },
-    include: [{ model: FuelSupplierInvoice, attributes: ["folio_proveedor", "estatus"] }],
-  });
-  const invoice = link?.FuelSupplierInvoice;
-  assertLinkAllowsMutation(
-    invoice
-      ? {
-          folio: ticket.folio,
-          folioProveedor: invoice.folio_proveedor,
-          estatus: invoice.estatus,
-        }
-      : null,
-  );
+  await assertTicketNotLinkedToInvoice(tenantId, ticketId, ticket.folio, transaction);
 
   await runInTransaction(transaction, async (t) => {
     await FuelLoad.destroy({
@@ -971,21 +955,7 @@ export async function reopenTicketProration(
 
 export async function deleteConfirmedTicketProration(tenantId: string, ticketId: string): Promise<void> {
   const ticket = await getConfirmedTicketOrThrow(tenantId, ticketId);
-
-  const link = await FuelSupplierInvoiceTicket.findOne({
-    where: { tenant_id: tenantId, fuel_ticket_id: ticketId },
-    include: [{ model: FuelSupplierInvoice, attributes: ["folio_proveedor", "estatus"] }],
-  });
-  const invoice = link?.FuelSupplierInvoice;
-  assertLinkAllowsMutation(
-    invoice
-      ? {
-          folio: ticket.folio,
-          folioProveedor: invoice.folio_proveedor,
-          estatus: invoice.estatus,
-        }
-      : null,
-  );
+  await assertTicketNotLinkedToInvoice(tenantId, ticketId, ticket.folio);
 
   await sequelize.transaction(async (t) => {
     await FuelLoad.destroy({

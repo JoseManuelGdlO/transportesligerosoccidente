@@ -32,6 +32,7 @@ import {
   type FuelPeriodPart,
   type ProratedTicketBlock,
 } from "./fuelProrationService";
+import { deleteFuelTicket } from "./fuelTicketService";
 
 function mockTicket(partial: {
   id: string;
@@ -814,6 +815,65 @@ describe("confirmTicketProration", () => {
   });
 });
 
+const MENSAJE_FOLIO_EN_BORRADOR =
+  "El folio 501 está en la factura R-100. Quítalo de esa factura antes de continuar.";
+const MENSAJE_FACTURA_CONCILIADA = "La factura R-100 ya está conciliada.";
+
+function invoiceLink(estatus: "borrador" | "conciliada") {
+  return {
+    FuelSupplierInvoice: {
+      folio_proveedor: "R-100",
+      estatus,
+    },
+  };
+}
+
+async function expectFolioLigadoBloqueado(opts: {
+  estatus: "borrador" | "conciliada";
+  message: string;
+  transaction?: unknown;
+  run: () => Promise<void>;
+}) {
+  const ticket = {
+    id: "tk1",
+    tenant_id: "tenant-1",
+    folio: "501",
+    prorrateo_confirmado_at: new Date("2026-06-03T12:00:00.000Z"),
+    update: mock.fn(async () => {}),
+    destroy: mock.fn(async () => {}),
+  };
+  const fuelLoadDestroy = mock.method(FuelLoad, "destroy", async () => 1);
+  const ticketFindOne = mock.method(FuelTicket, "findOne", async () => ticket as never);
+  const invoiceLinkFindOne = mock.method(
+    FuelSupplierInvoiceTicket,
+    "findOne",
+    async () => invoiceLink(opts.estatus) as never,
+  );
+  const dbTransaction = mock.method(sequelize, "transaction", async (fn: (t: unknown) => Promise<void>) => {
+    await fn({ tx: true });
+  });
+
+  try {
+    await assert.rejects(
+      () => opts.run(),
+      (err: Error & { status?: number }) => {
+        assert.equal(err.message, opts.message);
+        assert.equal(err.status, 400);
+        return true;
+      },
+    );
+    assert.equal(fuelLoadDestroy.mock.callCount(), 0);
+    assert.equal(ticket.destroy.mock.callCount(), 0);
+    const query = invoiceLinkFindOne.mock.calls[0]!.arguments[0] as { transaction?: unknown };
+    assert.equal(query.transaction, opts.transaction);
+  } finally {
+    fuelLoadDestroy.mock.restore();
+    ticketFindOne.mock.restore();
+    invoiceLinkFindOne.mock.restore();
+    dbTransaction.mock.restore();
+  }
+}
+
 describe("reopenTicketProration", () => {
   it("elimina fuel_loads, limpia valores calculados y desconfirma el ticket", async () => {
     const tenantId = "tenant-1";
@@ -875,6 +935,26 @@ describe("reopenTicketProration", () => {
       },
     );
   });
+
+  it("rechaza reabrir un folio ligado a una factura en borrador", async () => {
+    const tx = { id: "reopen-tx" };
+    await expectFolioLigadoBloqueado({
+      estatus: "borrador",
+      message: MENSAJE_FOLIO_EN_BORRADOR,
+      transaction: tx,
+      run: () => reopenTicketProration("tenant-1", "tk1", tx as never),
+    });
+  });
+
+  it("rechaza reabrir un folio ligado a una factura conciliada", async () => {
+    const tx = { id: "reopen-tx" };
+    await expectFolioLigadoBloqueado({
+      estatus: "conciliada",
+      message: MENSAJE_FACTURA_CONCILIADA,
+      transaction: tx,
+      run: () => reopenTicketProration("tenant-1", "tk1", tx as never),
+    });
+  });
 });
 
 describe("deleteConfirmedTicketProration", () => {
@@ -913,6 +993,40 @@ describe("deleteConfirmedTicketProration", () => {
     ticketFindOne.mock.restore();
     invoiceLinkFindOne.mock.restore();
     transaction.mock.restore();
+  });
+
+  it("rechaza borrar el prorrateo de un folio ligado a una factura en borrador", async () => {
+    await expectFolioLigadoBloqueado({
+      estatus: "borrador",
+      message: MENSAJE_FOLIO_EN_BORRADOR,
+      run: () => deleteConfirmedTicketProration("tenant-1", "tk1"),
+    });
+  });
+
+  it("rechaza borrar el prorrateo de un folio ligado a una factura conciliada", async () => {
+    await expectFolioLigadoBloqueado({
+      estatus: "conciliada",
+      message: MENSAJE_FACTURA_CONCILIADA,
+      run: () => deleteConfirmedTicketProration("tenant-1", "tk1"),
+    });
+  });
+});
+
+describe("deleteFuelTicket", () => {
+  it("rechaza borrar un folio ligado a una factura en borrador", async () => {
+    await expectFolioLigadoBloqueado({
+      estatus: "borrador",
+      message: MENSAJE_FOLIO_EN_BORRADOR,
+      run: () => deleteFuelTicket("tenant-1", "tk1"),
+    });
+  });
+
+  it("rechaza borrar un folio ligado a una factura conciliada", async () => {
+    await expectFolioLigadoBloqueado({
+      estatus: "conciliada",
+      message: MENSAJE_FACTURA_CONCILIADA,
+      run: () => deleteFuelTicket("tenant-1", "tk1"),
+    });
   });
 });
 

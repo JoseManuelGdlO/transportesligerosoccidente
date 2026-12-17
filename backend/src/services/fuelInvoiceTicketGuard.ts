@@ -1,3 +1,6 @@
+import type { Transaction } from "sequelize";
+import { FuelSupplierInvoice, FuelSupplierInvoiceTicket } from "../models";
+
 export type LigaFacturaTicket = {
   folio: string | null;
   folioProveedor: string;
@@ -16,4 +19,27 @@ export function assertLinkAllowsMutation(liga: LigaFacturaTicket | null): void {
   if (!liga) return;
   const err = Object.assign(new Error(mensajeFolioEnFactura(liga)), { status: 400 });
   throw err;
+}
+
+export async function assertTicketNotLinkedToInvoice(
+  tenantId: string,
+  ticketId: string,
+  folio: string | null,
+  transaction?: Transaction,
+): Promise<void> {
+  const link = await FuelSupplierInvoiceTicket.findOne({
+    where: { tenant_id: tenantId, fuel_ticket_id: ticketId },
+    include: [{ model: FuelSupplierInvoice, attributes: ["folio_proveedor", "estatus"] }],
+    transaction,
+  });
+  const invoice = link?.FuelSupplierInvoice;
+  assertLinkAllowsMutation(
+    invoice
+      ? {
+          folio,
+          folioProveedor: invoice.folio_proveedor,
+          estatus: invoice.estatus,
+        }
+      : null,
+  );
 }
