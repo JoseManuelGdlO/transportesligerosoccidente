@@ -10,6 +10,8 @@ import { Client, initClient } from "./Client";
 import { Trip, initTrip } from "./Trip";
 import { FuelLoad, initFuelLoad } from "./FuelLoad";
 import { FuelTicket, initFuelTicket } from "./FuelTicket";
+import { FuelSupplierInvoice, initFuelSupplierInvoice } from "./FuelSupplierInvoice";
+import { FuelSupplierInvoiceTicket, initFuelSupplierInvoiceTicket } from "./FuelSupplierInvoiceTicket";
 import { Expense, initExpense } from "./Expense";
 import { Settlement, initSettlement } from "./Settlement";
 import { DocumentType, initDocumentType } from "./DocumentType";
@@ -73,6 +75,8 @@ export function initModels() {
   initTrip(sequelize);
   initFuelLoad(sequelize);
   initFuelTicket(sequelize);
+  initFuelSupplierInvoice(sequelize);
+  initFuelSupplierInvoiceTicket(sequelize);
   initExpense(sequelize);
   initSettlement(sequelize);
   initDocumentType(sequelize);
@@ -299,6 +303,13 @@ export function initModels() {
   AccountDocument.belongsTo(Trip, { foreignKey: "trip_id" });
   FuelTicket.hasOne(AccountDocument, { foreignKey: "fuel_ticket_id", as: "accountDocument" });
   AccountDocument.belongsTo(FuelTicket, { foreignKey: "fuel_ticket_id" });
+  FuelSupplierInvoice.belongsTo(Supplier, { foreignKey: "supplier_id" });
+  FuelSupplierInvoice.hasMany(FuelSupplierInvoiceTicket, { foreignKey: "invoice_id", as: "tickets" });
+  FuelSupplierInvoiceTicket.belongsTo(FuelSupplierInvoice, { foreignKey: "invoice_id" });
+  FuelSupplierInvoiceTicket.belongsTo(FuelTicket, { foreignKey: "fuel_ticket_id" });
+  FuelTicket.hasOne(FuelSupplierInvoiceTicket, { foreignKey: "fuel_ticket_id", as: "invoiceLink" });
+  FuelSupplierInvoice.hasOne(AccountDocument, { foreignKey: "fuel_supplier_invoice_id", as: "accountDocument" });
+  AccountDocument.belongsTo(FuelSupplierInvoice, { foreignKey: "fuel_supplier_invoice_id" });
   FuelLoad.hasOne(AccountDocument, { foreignKey: "fuel_load_id", as: "accountDocument" });
   AccountDocument.belongsTo(FuelLoad, { foreignKey: "fuel_load_id" });
   MaintenanceRecord.hasOne(AccountDocument, {
@@ -363,6 +374,8 @@ export {
   Trip,
   FuelLoad,
   FuelTicket,
+  FuelSupplierInvoice,
+  FuelSupplierInvoiceTicket,
   Expense,
   Settlement,
   DocumentType,

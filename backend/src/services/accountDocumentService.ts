@@ -555,6 +555,7 @@ export interface CreateDocumentInput {
   trip_id?: string | null;
   carta_porte_id?: string | null;
   fuel_ticket_id?: string | null;
+  fuel_supplier_invoice_id?: string | null;
   fuel_load_id?: string | null;
   maintenance_record_id?: string | null;
   expense_id?: string | null;
@@ -641,6 +642,7 @@ export async function createDocument(
       trip_id: input.trip_id ?? null,
       carta_porte_id: input.carta_porte_id ?? null,
       fuel_ticket_id: input.fuel_ticket_id ?? null,
+      fuel_supplier_invoice_id: input.fuel_supplier_invoice_id ?? null,
       fuel_load_id: input.fuel_load_id ?? null,
       maintenance_record_id: input.maintenance_record_id ?? null,
       expense_id: input.expense_id ?? null,
