@@ -128,7 +128,14 @@ r.delete("/clients/:id", authenticateJwt, requirePermission("catalogos.editar"),
 r.get(
   "/suppliers",
   authenticateJwt,
-  requirePermission("proveedores.ver", "cuentas.ver", "viajes.crear", "catalogos.ver", "catalogos.editar"),
+  requirePermission(
+    "proveedores.ver",
+    "cuentas.ver",
+    "viajes.crear",
+    "catalogos.ver",
+    "catalogos.editar",
+    "combustibles.ver",
+  ),
   supplierC.listSuppliers,
 );
 r.get(

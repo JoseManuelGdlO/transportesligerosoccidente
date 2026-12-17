@@ -326,12 +326,17 @@ export function FuelInvoicesTab({ canCreate }: Props) {
     void loadList();
   };
 
-  const remember = (row: FuelInvoiceDetail) => {
-    const nextDraft = draftFromDetail(row);
+  const remember = (row: FuelInvoiceDetail, keepDirtyHeader = false) => {
+    const headerDirty =
+      detailRef.current != null && !sameDraft(draftRef.current, draftFromDetail(detailRef.current));
+    const preserve = keepDirtyHeader && headerDirty;
     detailRef.current = row;
-    draftRef.current = nextDraft;
+    if (!preserve) {
+      const nextDraft = draftFromDetail(row);
+      draftRef.current = nextDraft;
+      setDraft(nextDraft);
+    }
     setDetail(row);
-    setDraft(nextDraft);
     setInvoices((prev) => {
       const rest = prev.filter((item) => item.id !== row.id);
       return [row, ...rest];
@@ -415,7 +420,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
       try {
         const next = await setFuelInvoiceTickets(invoiceId, [...ids, ticketId]);
         if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
-        remember(next);
+        remember(next, true);
         if (eligibleRequestRef.current === eligibleAtClick) await loadEligible(invoiceId, filtersAtClick);
       } catch (e) {
         if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
@@ -448,7 +453,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
       try {
         const next = await setFuelInvoiceTickets(invoiceId, ids);
         if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
-        remember(next);
+        remember(next, true);
         if (eligibleRequestRef.current === eligibleAtClick) await loadEligible(invoiceId, filtersAtClick);
       } catch (e) {
         if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;

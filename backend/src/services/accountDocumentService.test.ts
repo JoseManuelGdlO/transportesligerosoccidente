@@ -11,14 +11,15 @@ import {
   CfdiPago,
   CfdiPagoDocumento,
   Client,
+  Expense,
+  FuelLoad,
+  FuelTicket,
+  MaintenanceRecord,
   Supplier,
   Trip,
   Truck,
   sequelize,
 } from "../models";
-import type { FuelLoad } from "../models/FuelLoad";
-import type { FuelTicket } from "../models/FuelTicket";
-import type { Expense } from "../models/Expense";
 import {
   addPayment,
   assertMaintenanceCxpSyncAllowed,
@@ -35,7 +36,8 @@ import {
   statementTotalsFromDocuments,
   totalCfdiDesdeXml,
   folioCxcTimbrado,
-  fuelTicketPatchFromAccountEdit,
+  backfillTenant,
+  cancelDocument,
   listDocuments,
   createDocument,
   updateDocument,
@@ -53,7 +55,6 @@ import {
 } from "./accountDocumentService";
 import type { AccountDocument as AccountDocumentModel } from "../models/AccountDocument";
 import type { AccountDocumentPayment as AccountDocumentPaymentModel } from "../models/AccountDocumentPayment";
-import type { MaintenanceRecord } from "../models/MaintenanceRecord";
 
 beforeEach(() => {
   mock.method(AccountDocumentClassification, "findAll", async () => [] as never);
@@ -890,8 +891,49 @@ describe("CXP sin proveedor de catálogo", () => {
     assert.equal(created[0]?.entidad_nombre, "Pemex Base");
   });
 
-  it("editar la cuenta por pagar no reescribe el ticket", () => {
-    assert.equal(fuelTicketPatchFromAccountEdit(), null);
+  it("editar una cuenta de combustible no reescribe el ticket", async () => {
+    const doc = {
+      id: "doc-fuel",
+      tenant_id: "t1",
+      tipo: "cxp" as const,
+      origen: "combustible" as const,
+      fuel_ticket_id: "tk-1",
+      fuel_supplier_invoice_id: null,
+      fuel_load_id: null,
+      estatus: "abierta" as const,
+      folio: "FOLIO-VIEJO",
+      concepto: "Diesel",
+      conceptos: [{ descripcion: "Diesel", precio: 100 }],
+      fecha_emision: "2026-04-01",
+      fecha_ingreso_cobranza: null,
+      plazo_credito_dias: null,
+      fecha_vencimiento: null,
+      monto_original: "100",
+      entidad_nombre: "Gasolinera",
+      client_id: null,
+      supplier_id: null,
+      trip_id: null,
+      update: mock.fn(async (patch: Record<string, unknown>) => {
+        Object.assign(doc, patch);
+      }),
+      reload: mock.fn(async () => undefined),
+    };
+    mock.method(AccountDocument, "findOne", async () => doc as never);
+    mock.method(AccountDocumentPayment, "findAll", async () => [] as never);
+    const ticketFindOne = mock.method(FuelTicket, "findOne", async () => {
+      throw new Error("no debe leer el ticket");
+    });
+    const ticketUpdate = mock.method(FuelTicket, "update", async () => {
+      throw new Error("no debe escribir el ticket");
+    });
+
+    const dto = await updateDocument("t1", "doc-fuel", { folio: "NUEVO", monto_original: 250 });
+
+    assert.equal(dto.folio, "NUEVO");
+    assert.equal(dto.monto_original, 250);
+    assert.equal(doc.update.mock.callCount(), 1);
+    assert.equal(ticketFindOne.mock.callCount(), 0);
+    assert.equal(ticketUpdate.mock.callCount(), 0);
   });
 
   it("carga foránea no crea proveedor", async () => {
@@ -1536,5 +1578,78 @@ describe("clasificación en la cuenta", () => {
     assert.equal(calls, 1);
     assert.equal(rows[0]?.clasificaciones[0]?.valor_nombre, "BBVA México");
     assert.deepEqual(rows[1]?.clasificaciones, []);
+  });
+});
+
+describe("backfillTenant", () => {
+  afterEach(() => {
+    mock.restoreAll();
+  });
+
+  it("no lee tickets de combustible", async () => {
+    const ticketFindAll = mock.method(FuelTicket, "findAll", async () => []);
+    mock.method(Trip, "findAll", async () => []);
+    mock.method(FuelLoad, "findAll", async () => []);
+    mock.method(MaintenanceRecord, "findAll", async () => []);
+    mock.method(Expense, "findAll", async () => []);
+
+    const result = await backfillTenant("t1");
+
+    assert.deepEqual(result, { cxc: 0, cxp: 0 });
+    assert.equal(ticketFindAll.mock.callCount(), 0);
+  });
+});
+
+describe("cuenta ligada a factura de combustible", () => {
+  afterEach(() => {
+    mock.restoreAll();
+  });
+
+  function documentoDeFactura() {
+    return {
+      id: "doc-1",
+      tenant_id: "t1",
+      tipo: "cxp" as const,
+      origen: "manual" as const,
+      estatus: "abierta" as const,
+      fuel_supplier_invoice_id: "inv-1",
+      folio: "A-1",
+      concepto: "Diesel",
+      monto_original: "100",
+      fecha_emision: "2026-04-01",
+      update: mock.fn(async () => undefined),
+    };
+  }
+
+  it("updateDocument rechaza la factura conciliada y no llama doc.update", async () => {
+    const doc = documentoDeFactura();
+    mock.method(AccountDocument, "findOne", async () => doc as never);
+    mock.method(AccountDocumentPayment, "findAll", async () => [] as never);
+
+    await assert.rejects(
+      () => updateDocument("t1", "doc-1", { folio: "OTRO", monto_original: 10 }),
+      (err: Error & { status?: number }) => {
+        assert.equal(err.message, "La factura conciliada no se edita desde la cuenta por pagar");
+        assert.equal(err.status, 400);
+        return true;
+      },
+    );
+    assert.equal(doc.update.mock.callCount(), 0);
+  });
+
+  it("cancelDocument rechaza la factura conciliada y no llama doc.update", async () => {
+    const doc = documentoDeFactura();
+    mock.method(AccountDocument, "findOne", async () => doc as never);
+    mock.method(AccountDocumentPayment, "findAll", async () => [] as never);
+
+    await assert.rejects(
+      () => cancelDocument("t1", "doc-1"),
+      (err: Error & { status?: number }) => {
+        assert.equal(err.message, "La factura conciliada no se edita desde la cuenta por pagar");
+        assert.equal(err.status, 400);
+        return true;
+      },
+    );
+    assert.equal(doc.update.mock.callCount(), 0);
   });
 });

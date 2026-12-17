@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Request, Response } from "express";
+import { Supplier } from "../models";
 import { asyncHandler } from "../utils/asyncHandler";
 import { fuelTicketToJson } from "../utils/serialize";
 import * as fuelTicketService from "../services/fuelTicketService";
@@ -81,9 +82,41 @@ export const importFuelTickets = asyncHandler(async (req: Request, res: Response
     res.status(400).json({ error: "Archivo requerido (campo file)" });
     return;
   }
-  const result = await fuelImportService.importFuelTicketsFromBuffer(tid(req), file.buffer);
+  const supplierId = await supplierIdDelArchivo(req, res);
+  if (supplierId === null) return;
+  const result = await fuelImportService.importFuelTicketsFromBuffer(
+    tid(req),
+    file.buffer,
+    "import_excel",
+    supplierId,
+  );
   res.json(result);
 });
+
+/** `undefined` si el archivo no trae proveedor. `null` si la respuesta de error ya se envió. */
+async function supplierIdDelArchivo(req: Request, res: Response): Promise<string | undefined | null> {
+  const raw = req.body?.supplier_id;
+  if (raw == null || raw === "") return undefined;
+  if (typeof raw !== "string") {
+    res.status(400).json({ error: "supplier_id inválido" });
+    return null;
+  }
+  const texto = raw.trim();
+  if (!texto) return undefined;
+  const parsed = z.string().uuid().safeParse(texto);
+  if (!parsed.success) {
+    res.status(400).json({ error: "supplier_id inválido" });
+    return null;
+  }
+  const supplier = await Supplier.findOne({
+    where: { id: parsed.data, tenant_id: tid(req) },
+  });
+  if (!supplier) {
+    res.status(404).json({ error: "Proveedor no encontrado" });
+    return null;
+  }
+  return parsed.data;
+}
 
 export const previewFuelImport = asyncHandler(async (req: Request, res: Response) => {
   const file = req.file;

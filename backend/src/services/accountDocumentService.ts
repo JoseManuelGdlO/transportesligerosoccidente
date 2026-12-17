@@ -797,11 +797,6 @@ export async function updateDocument(
   return getDocument(tenantId, id);
 }
 
-/** La edición de una CXP de combustible no regresa al ticket. */
-export function fuelTicketPatchFromAccountEdit(): null {
-  return null;
-}
-
 /** Propaga cambios editados en el documento CXC/CXP hacia la entidad de origen. */
 async function syncDocumentToSource(
   doc: AccountDocument,
@@ -837,9 +832,7 @@ async function syncDocumentToSource(
     return;
   }
 
-  if (doc.origen === "combustible" && doc.fuel_ticket_id) {
-    if (fuelTicketPatchFromAccountEdit() == null) return;
-  }
+  if (doc.origen === "combustible" && doc.fuel_ticket_id) return;
 
   if (doc.origen === "combustible" && doc.fuel_load_id) {
     const load = await FuelLoad.findOne({

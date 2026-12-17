@@ -57,7 +57,114 @@ function folioVisible(folio: string | null | undefined): string {
 }
 
 function dinero(valor: number): string {
-  return roundMoney(valor).toFixed(2);
+  const redondo = roundMoney(valor);
+  const signo = redondo < 0 ? "-" : "";
+  const [entero, decimales] = Math.abs(redondo).toFixed(2).split(".");
+  const miles = entero.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${signo}${miles}.${decimales ?? "00"}`;
+}
+
+function litrosTexto(valor: number): string {
+  if (!Number.isFinite(valor)) return "";
+  return valor.toFixed(3);
+}
+
+function kmTexto(valor: number): string {
+  if (!Number.isFinite(valor)) return "";
+  const redondo = Math.round(valor * 100) / 100;
+  return Number.isInteger(redondo) ? String(redondo) : redondo.toFixed(2);
+}
+
+const TABLA_FONT = 8;
+
+type ColumnaGasto = {
+  titulo: string;
+  ancho: number;
+  align: "left" | "right";
+  texto: (linea: LineaGastoPdf) => string;
+};
+
+function columnasGasto(anchoUtil: number): ColumnaGasto[] {
+  const defs: Array<{
+    titulo: string;
+    peso: number;
+    align: "left" | "right";
+    texto: (linea: LineaGastoPdf) => string;
+  }> = [
+    { titulo: "Operador", peso: 124, align: "left", texto: (linea) => linea.operador },
+    { titulo: "Unidad", peso: 48, align: "left", texto: (linea) => linea.unidad },
+    { titulo: "Folio viaje", peso: 72, align: "left", texto: (linea) => linea.folioViaje },
+    { titulo: "Folio", peso: 60, align: "left", texto: (linea) => linea.folioTicket },
+    { titulo: "Descripción", peso: 72, align: "left", texto: (linea) => linea.descripcion },
+    { titulo: "Litros", peso: 50, align: "right", texto: (linea) => litrosTexto(linea.litros) },
+    { titulo: "Importe", peso: 62, align: "right", texto: (linea) => dinero(linea.importe) },
+    { titulo: "Km", peso: 44, align: "right", texto: (linea) => kmTexto(linea.km) },
+  ];
+  const suma = defs.reduce((total, col) => total + col.peso, 0);
+  return defs.map((col) => ({
+    titulo: col.titulo,
+    align: col.align,
+    texto: col.texto,
+    ancho: (col.peso / suma) * anchoUtil,
+  }));
+}
+
+function anchoUtil(doc: PDFKit.PDFDocument): number {
+  return doc.page.width - doc.page.margins.left - doc.page.margins.right;
+}
+
+function limiteY(doc: PDFKit.PDFDocument): number {
+  return doc.page.height - doc.page.margins.bottom;
+}
+
+function altoDeCeldas(
+  doc: PDFKit.PDFDocument,
+  font: string,
+  columnas: ColumnaGasto[],
+  textos: string[],
+): number {
+  doc.font(font).fontSize(TABLA_FONT);
+  const altos = textos.map((texto, indice) =>
+    doc.heightOfString(texto.trim() ? texto : " ", { width: columnas[indice]?.ancho ?? 40 }),
+  );
+  return Math.max(...altos, TABLA_FONT + 2);
+}
+
+function dibujarCeldas(
+  doc: PDFKit.PDFDocument,
+  y: number,
+  columnas: ColumnaGasto[],
+  textos: string[],
+  alto: number,
+  negrita: boolean,
+): void {
+  doc.font(negrita ? "Helvetica-Bold" : "Helvetica").fontSize(TABLA_FONT);
+  let x = doc.page.margins.left;
+  for (let i = 0; i < columnas.length; i++) {
+    const col = columnas[i];
+    if (!col) continue;
+    doc.text(textos[i] ?? "", x, y, {
+      width: col.ancho,
+      height: alto,
+      align: col.align,
+    });
+    x += col.ancho;
+  }
+}
+
+function dibujarEncabezado(doc: PDFKit.PDFDocument, y: number, columnas: ColumnaGasto[]): number {
+  const textos = columnas.map((col) => col.titulo);
+  const alto = altoDeCeldas(doc, "Helvetica-Bold", columnas, textos);
+  dibujarCeldas(doc, y, columnas, textos, alto, true);
+  const linea = y + alto + 2;
+  doc
+    .save()
+    .lineWidth(0.4)
+    .moveTo(doc.page.margins.left, linea)
+    .lineTo(doc.page.width - doc.page.margins.right, linea)
+    .stroke()
+    .restore();
+  return linea + 4;
 }
 
 function textoFecha(valor: unknown): string {
@@ -111,20 +218,21 @@ export function renderGastosPdf(input: GastosPdfInput): Promise<Buffer> {
       doc.text(`Fecha de emisión: ${input.fechaEmision}`);
       doc.text(`Fecha de vencimiento: ${input.fechaVencimiento}`);
       doc.moveDown(0.6);
+      const columnas = columnasGasto(anchoUtil(doc));
+      let y = dibujarEncabezado(doc, doc.y, columnas);
       for (const linea of input.lineas) {
-        doc.text(
-          [
-            linea.operador,
-            linea.unidad,
-            linea.folioViaje,
-            linea.folioTicket,
-            linea.descripcion,
-            String(linea.litros),
-            dinero(linea.importe),
-            String(linea.km),
-          ].join(" "),
-        );
+        const textos = columnas.map((col) => col.texto(linea));
+        const alto = altoDeCeldas(doc, "Helvetica", columnas, textos);
+        if (y + alto > limiteY(doc)) {
+          doc.addPage();
+          y = dibujarEncabezado(doc, doc.page.margins.top, columnas);
+        }
+        dibujarCeldas(doc, y, columnas, textos, alto, false);
+        y += alto + 3;
       }
+      doc.x = doc.page.margins.left;
+      doc.y = y;
+      doc.font("Helvetica").fontSize(10);
       doc.moveDown(0.6);
       doc.text(`Subtotal: ${dinero(input.subtotal)}`);
       doc.text(`IVA: ${dinero(input.iva)}`);

@@ -27,6 +27,20 @@ function calcImporte(litros: number, precio: number, importe?: number): number {
   return Math.round(litros * precio * 100) / 100;
 }
 
+const CAMPOS_LIGADOS_A_FACTURA = [
+  "folio",
+  "importe_total",
+  "litros",
+  "precio_litro",
+  "supplier_id",
+  "truck_id",
+  "fecha",
+] as const satisfies readonly (keyof FuelTicketInput)[];
+
+function patchTocaDatosDeFactura(patch: Partial<FuelTicketInput>): boolean {
+  return CAMPOS_LIGADOS_A_FACTURA.some((campo) => patch[campo] !== undefined);
+}
+
 async function assertFolioUnique(
   tenantId: string,
   folio: string | null | undefined,
@@ -107,6 +121,9 @@ export async function createFuelTicket(tenantId: string, input: FuelTicketInput)
 
 export async function updateFuelTicket(tenantId: string, id: string, patch: Partial<FuelTicketInput>) {
   const row = await getFuelTicketOrThrow(tenantId, id);
+  if (patchTocaDatosDeFactura(patch)) {
+    await assertTicketNotLinkedToInvoice(tenantId, id, row.folio);
+  }
   if (patch.truck_id) {
     const truck = await Truck.findOne({ where: { id: patch.truck_id, tenant_id: tenantId } });
     if (!truck) throw Object.assign(new Error("Camión no encontrado"), { status: 400 });

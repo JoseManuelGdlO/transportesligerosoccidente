@@ -4,6 +4,7 @@ import * as XLSX from "xlsx";
 import { FuelTicket, Truck } from "../models";
 import {
   buildTruckIndexes,
+  importFuelTicketsFromBuffer,
   parseReportDateRangeFromSheet,
   previewFuelTicketsFromBuffer,
   validateTruckIndexes,
@@ -143,5 +144,60 @@ describe("previewFuelTicketsFromBuffer", () => {
 
     truckFindAll.mock.restore();
     fuelFindAll.mock.restore();
+  });
+});
+
+describe("importFuelTicketsFromBuffer", () => {
+  const filas = [
+    ["Folio", "Tag", "Numero Econ", "Fecha", "Odometro", "Litros", "Precio por litro", "Importe"],
+    ["2758", "00B1E80D", "TN04", "2025-05-27", "589912", "259.101", "29.46", "7633.12"],
+    ["2759", "00B1E80D", "TN04", "2025-05-28", "590000", "100", "29.46", "2946"],
+  ];
+
+  it("escribe el proveedor en cada ticket insertado", async () => {
+    const truckFindAll = mock.method(Truck, "findAll", async () => [
+      mockTruck({ id: "truck-1", numero_economico: "TN04", folio_tag: "00B1E80D" }),
+    ] as never);
+    const fuelFindAll = mock.method(FuelTicket, "findAll", async () => [] as never);
+    const inserted: Array<Record<string, unknown>> = [];
+    const bulkCreate = mock.method(FuelTicket, "bulkCreate", async (rows: Array<Record<string, unknown>>) => {
+      inserted.push(...rows);
+      return rows as never;
+    });
+
+    try {
+      const result = await importFuelTicketsFromBuffer("tenant-1", xlsxBuffer(filas), "import_excel", "sup-1");
+      assert.equal(result.creados, 2);
+      assert.equal(inserted.length, 2);
+      assert.equal(inserted[0]?.supplier_id, "sup-1");
+      assert.equal(inserted[1]?.supplier_id, "sup-1");
+    } finally {
+      truckFindAll.mock.restore();
+      fuelFindAll.mock.restore();
+      bulkCreate.mock.restore();
+    }
+  });
+
+  it("no escribe proveedor cuando la sincronización no lo manda", async () => {
+    const truckFindAll = mock.method(Truck, "findAll", async () => [
+      mockTruck({ id: "truck-1", numero_economico: "TN04", folio_tag: "00B1E80D" }),
+    ] as never);
+    const fuelFindAll = mock.method(FuelTicket, "findAll", async () => [] as never);
+    const inserted: Array<Record<string, unknown>> = [];
+    const bulkCreate = mock.method(FuelTicket, "bulkCreate", async (rows: Array<Record<string, unknown>>) => {
+      inserted.push(...rows);
+      return rows as never;
+    });
+
+    try {
+      const result = await importFuelTicketsFromBuffer("tenant-1", xlsxBuffer(filas), "api");
+      assert.equal(result.creados, 2);
+      assert.equal(inserted[0]?.supplier_id, undefined);
+      assert.equal(inserted[1]?.supplier_id, undefined);
+    } finally {
+      truckFindAll.mock.restore();
+      fuelFindAll.mock.restore();
+      bulkCreate.mock.restore();
+    }
   });
 });

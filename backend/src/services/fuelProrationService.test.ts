@@ -32,7 +32,7 @@ import {
   type FuelPeriodPart,
   type ProratedTicketBlock,
 } from "./fuelProrationService";
-import { deleteFuelTicket } from "./fuelTicketService";
+import { deleteFuelTicket, updateFuelTicket } from "./fuelTicketService";
 
 function mockTicket(partial: {
   id: string;
@@ -864,6 +864,7 @@ async function expectFolioLigadoBloqueado(opts: {
     );
     assert.equal(fuelLoadDestroy.mock.callCount(), 0);
     assert.equal(ticket.destroy.mock.callCount(), 0);
+    assert.equal(ticket.update.mock.callCount(), 0);
     const query = invoiceLinkFindOne.mock.calls[0]!.arguments[0] as {
       transaction?: unknown;
       where?: { tenant_id?: string; fuel_ticket_id?: string };
@@ -1033,6 +1034,28 @@ describe("deleteFuelTicket", () => {
       estatus: "conciliada",
       message: MENSAJE_FACTURA_CONCILIADA,
       run: () => deleteFuelTicket("tenant-1", "tk1"),
+    });
+  });
+});
+
+describe("updateFuelTicket", () => {
+  it("rechaza editar un folio ligado a una factura en borrador", async () => {
+    await expectFolioLigadoBloqueado({
+      estatus: "borrador",
+      message: MENSAJE_FOLIO_EN_BORRADOR,
+      run: async () => {
+        await updateFuelTicket("tenant-1", "tk1", { folio: "999" });
+      },
+    });
+  });
+
+  it("rechaza editar un folio ligado a una factura conciliada", async () => {
+    await expectFolioLigadoBloqueado({
+      estatus: "conciliada",
+      message: MENSAJE_FACTURA_CONCILIADA,
+      run: async () => {
+        await updateFuelTicket("tenant-1", "tk1", { importe_total: 1200 });
+      },
     });
   });
 });
