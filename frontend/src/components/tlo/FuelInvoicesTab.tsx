@@ -127,6 +127,12 @@ function errorMessage(e: unknown, fallback: string): string {
   return e instanceof Error ? e.message : fallback;
 }
 
+function enqueueMutation(slot: { current: Promise<void> }, task: () => Promise<void>): Promise<void> {
+  const run = slot.current.catch(() => undefined).then(task).catch(() => undefined);
+  slot.current = run;
+  return run;
+}
+
 type Props = { canCreate: boolean };
 
 export function FuelInvoicesTab({ canCreate }: Props) {
@@ -152,12 +158,16 @@ export function FuelInvoicesTab({ canCreate }: Props) {
   const headerSaveGen = useRef(0);
   const ticketMutationGen = useRef(0);
   const conciliateGen = useRef(0);
+  const outstandingMutation = useRef<Promise<void>>(Promise.resolve());
+  const detailRef = useRef<FuelInvoiceDetail | null>(null);
+  const draftRef = useRef(draft);
   const filtersInvoiceId = useRef<string | null>(null);
 
   const [truckId, setTruckId] = useState("all");
   const [folio, setFolio] = useState("");
   const [inicio, setInicio] = useState("");
   const [fin, setFin] = useState("");
+  draftRef.current = draft;
 
   useEffect(() => {
     let active = true;
@@ -225,7 +235,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
     setFin(EMPTY_TICKET_FILTERS.fin);
   };
 
-  const openInvoice = async (id: string) => {
+  const openInvoice = (id: string) => {
     const request = ++detailRequestRef.current;
     eligibleRequestRef.current += 1;
     const differentInvoice = filtersInvoiceId.current !== id;
@@ -236,26 +246,34 @@ export function FuelInvoicesTab({ canCreate }: Props) {
       resetSearchFilters();
     }
     setSelectedId(id);
+    detailRef.current = null;
     setDetail(null);
     setEligible([]);
     setLoadingDetail(true);
-    try {
-      const row = await fetchFuelInvoice(id);
+    return enqueueMutation(outstandingMutation, async () => {
       if (request !== detailRequestRef.current || selectedIdRef.current !== id) return;
-      setDetail(row);
-      setDraft(draftFromDetail(row));
-      setLoadingDetail(false);
-      if (row.estatus === "borrador") {
-        await loadEligible(id, differentInvoice ? EMPTY_TICKET_FILTERS : undefined);
+      try {
+        const row = await fetchFuelInvoice(id);
+        if (request !== detailRequestRef.current || selectedIdRef.current !== id) return;
+        const nextDraft = draftFromDetail(row);
+        detailRef.current = row;
+        draftRef.current = nextDraft;
+        setDetail(row);
+        setDraft(nextDraft);
+        setLoadingDetail(false);
+        if (row.estatus === "borrador") {
+          await loadEligible(id, differentInvoice ? EMPTY_TICKET_FILTERS : undefined);
+        }
+      } catch (e) {
+        if (request !== detailRequestRef.current || selectedIdRef.current !== id) return;
+        toast.error(errorMessage(e, "No se pudo abrir la factura"));
+        selectedIdRef.current = null;
+        detailRef.current = null;
+        setSelectedId(null);
+      } finally {
+        if (request === detailRequestRef.current) setLoadingDetail(false);
       }
-    } catch (e) {
-      if (request !== detailRequestRef.current || selectedIdRef.current !== id) return;
-      toast.error(errorMessage(e, "No se pudo abrir la factura"));
-      selectedIdRef.current = null;
-      setSelectedId(null);
-    } finally {
-      if (request === detailRequestRef.current) setLoadingDetail(false);
-    }
+    });
   };
 
   const closeDetail = () => {
@@ -263,6 +281,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
     eligibleRequestRef.current += 1;
     abandonInvoiceMutations();
     selectedIdRef.current = null;
+    detailRef.current = null;
     setSelectedId(null);
     setDetail(null);
     setEligible([]);
@@ -270,8 +289,11 @@ export function FuelInvoicesTab({ canCreate }: Props) {
   };
 
   const remember = (row: FuelInvoiceDetail) => {
+    const nextDraft = draftFromDetail(row);
+    detailRef.current = row;
+    draftRef.current = nextDraft;
     setDetail(row);
-    setDraft(draftFromDetail(row));
+    setDraft(nextDraft);
     setInvoices((prev) => {
       const rest = prev.filter((item) => item.id !== row.id);
       return [row, ...rest];
@@ -306,100 +328,125 @@ export function FuelInvoicesTab({ canCreate }: Props) {
     }
   };
 
-  const saveHeader = async () => {
-    if (!detail || busyTicketId != null) return;
-    const invoiceId = detail.id;
-    const body = toBody(draft);
-    const problem = draftError(body);
-    if (problem) {
-      toast.error(problem);
-      return;
-    }
-    const generation = ++headerSaveGen.current;
-    setSaving(true);
-    try {
-      const next = await updateFuelInvoice(invoiceId, body);
-      if (headerSaveGen.current !== generation || selectedIdRef.current !== invoiceId) return;
-      toast.success("Factura actualizada");
-      remember(next);
-      if (next.estatus === "borrador") await loadEligible(invoiceId);
-    } catch (e) {
-      if (headerSaveGen.current !== generation || selectedIdRef.current !== invoiceId) return;
-      toast.error(errorMessage(e, "No se pudo guardar la factura"));
-    } finally {
-      if (headerSaveGen.current === generation) setSaving(false);
-    }
-  };
-
-  const addTicket = async (ticketId: string) => {
-    if (!detail || !canCreate || saving) return;
-    const invoiceId = detail.id;
-    const ids = detail.seleccionados.map((row) => row.fuel_ticket_id);
-    const generation = ++ticketMutationGen.current;
-    setBusyTicketId(ticketId);
-    try {
-      const next = await setFuelInvoiceTickets(invoiceId, [...ids, ticketId]);
-      if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
-      remember(next);
-      await loadEligible(invoiceId);
-    } catch (e) {
-      if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
-      toast.error(errorMessage(e, "No se pudo agregar el folio"));
-    } finally {
-      if (ticketMutationGen.current === generation) {
-        setBusyTicketId((current) => (current === ticketId ? null : current));
+  const saveHeader = () => {
+    const view = detailRequestRef.current;
+    return enqueueMutation(outstandingMutation, async () => {
+      const current = detailRef.current;
+      if (!current || detailRequestRef.current !== view || selectedIdRef.current !== current.id) return;
+      if (current.estatus !== "borrador") return;
+      const invoiceId = current.id;
+      const body = toBody(draftRef.current);
+      const problem = draftError(body);
+      if (problem) {
+        toast.error(problem);
+        return;
       }
-    }
-  };
-
-  const removeTicket = async (ticketId: string) => {
-    if (!detail || !canCreate || saving) return;
-    const invoiceId = detail.id;
-    const ids = detail.seleccionados
-      .map((row) => row.fuel_ticket_id)
-      .filter((id) => id !== ticketId);
-    const generation = ++ticketMutationGen.current;
-    setBusyTicketId(ticketId);
-    try {
-      const next = await setFuelInvoiceTickets(invoiceId, ids);
-      if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
-      remember(next);
-      await loadEligible(invoiceId);
-    } catch (e) {
-      if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
-      toast.error(errorMessage(e, "No se pudo quitar el folio"));
-    } finally {
-      if (ticketMutationGen.current === generation) {
-        setBusyTicketId((current) => (current === ticketId ? null : current));
-      }
-    }
-  };
-
-  const conciliar = async () => {
-    if (!detail || !detail.cuadre.puedeConciliar || !canCreate) return;
-    if (!sameDraft(draft, draftFromDetail(detail))) return;
-    const invoiceId = detail.id;
-    const generation = ++conciliateGen.current;
-    setConciliating(true);
-    try {
-      const next = await conciliateFuelInvoice(invoiceId);
-      if (conciliateGen.current !== generation || selectedIdRef.current !== invoiceId) return;
-      remember(next);
-      setEligible([]);
-      toast.success("Factura conciliada");
+      const generation = ++headerSaveGen.current;
+      setSaving(true);
       try {
+        const next = await updateFuelInvoice(invoiceId, body);
+        if (headerSaveGen.current !== generation || selectedIdRef.current !== invoiceId) return;
+        toast.success("Factura actualizada");
+        remember(next);
+        if (next.estatus === "borrador") await loadEligible(invoiceId);
+      } catch (e) {
+        if (headerSaveGen.current !== generation || selectedIdRef.current !== invoiceId) return;
+        toast.error(errorMessage(e, "No se pudo guardar la factura"));
+      } finally {
+        if (headerSaveGen.current === generation) setSaving(false);
+      }
+    });
+  };
+
+  const addTicket = (ticketId: string) => {
+    if (!canCreate) return;
+    const view = detailRequestRef.current;
+    return enqueueMutation(outstandingMutation, async () => {
+      const current = detailRef.current;
+      if (!current || detailRequestRef.current !== view || selectedIdRef.current !== current.id) return;
+      if (current.estatus !== "borrador") return;
+      if (current.seleccionados.some((row) => row.fuel_ticket_id === ticketId)) return;
+      const invoiceId = current.id;
+      const ids = current.seleccionados.map((row) => row.fuel_ticket_id);
+      const generation = ++ticketMutationGen.current;
+      setBusyTicketId(ticketId);
+      try {
+        const next = await setFuelInvoiceTickets(invoiceId, [...ids, ticketId]);
+        if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
+        remember(next);
+        await loadEligible(invoiceId);
+      } catch (e) {
+        if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
+        toast.error(errorMessage(e, "No se pudo agregar el folio"));
+      } finally {
+        if (ticketMutationGen.current === generation) {
+          setBusyTicketId((busy) => (busy === ticketId ? null : busy));
+        }
+      }
+    });
+  };
+
+  const removeTicket = (ticketId: string) => {
+    if (!canCreate) return;
+    const view = detailRequestRef.current;
+    return enqueueMutation(outstandingMutation, async () => {
+      const current = detailRef.current;
+      if (!current || detailRequestRef.current !== view || selectedIdRef.current !== current.id) return;
+      if (current.estatus !== "borrador") return;
+      if (!current.seleccionados.some((row) => row.fuel_ticket_id === ticketId)) return;
+      const invoiceId = current.id;
+      const ids = current.seleccionados
+        .map((row) => row.fuel_ticket_id)
+        .filter((ticket) => ticket !== ticketId);
+      const generation = ++ticketMutationGen.current;
+      setBusyTicketId(ticketId);
+      try {
+        const next = await setFuelInvoiceTickets(invoiceId, ids);
+        if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
+        remember(next);
+        await loadEligible(invoiceId);
+      } catch (e) {
+        if (ticketMutationGen.current !== generation || selectedIdRef.current !== invoiceId) return;
+        toast.error(errorMessage(e, "No se pudo quitar el folio"));
+      } finally {
+        if (ticketMutationGen.current === generation) {
+          setBusyTicketId((busy) => (busy === ticketId ? null : busy));
+        }
+      }
+    });
+  };
+
+  const conciliar = () => {
+    if (!canCreate) return;
+    const view = detailRequestRef.current;
+    return enqueueMutation(outstandingMutation, async () => {
+      const current = detailRef.current;
+      if (!current || detailRequestRef.current !== view || selectedIdRef.current !== current.id) return;
+      if (!current.cuadre.puedeConciliar) return;
+      if (!sameDraft(draftRef.current, draftFromDetail(current))) return;
+      const invoiceId = current.id;
+      const generation = ++conciliateGen.current;
+      setConciliating(true);
+      try {
+        const next = await conciliateFuelInvoice(invoiceId);
         if (conciliateGen.current !== generation || selectedIdRef.current !== invoiceId) return;
-        await downloadFuelInvoiceGastosPdf(next.id, next.folio_gastos ?? "");
+        remember(next);
+        setEligible([]);
+        toast.success("Factura conciliada");
+        try {
+          if (conciliateGen.current !== generation || selectedIdRef.current !== invoiceId) return;
+          await downloadFuelInvoiceGastosPdf(next.id, next.folio_gastos ?? "");
+        } catch (e) {
+          if (conciliateGen.current !== generation || selectedIdRef.current !== invoiceId) return;
+          toast.error(errorMessage(e, "No se pudo descargar el PDF"));
+        }
       } catch (e) {
         if (conciliateGen.current !== generation || selectedIdRef.current !== invoiceId) return;
-        toast.error(errorMessage(e, "No se pudo descargar el PDF"));
+        toast.error(errorMessage(e, "No se pudo conciliar la factura"));
+      } finally {
+        if (conciliateGen.current === generation) setConciliating(false);
       }
-    } catch (e) {
-      if (conciliateGen.current !== generation || selectedIdRef.current !== invoiceId) return;
-      toast.error(errorMessage(e, "No se pudo conciliar la factura"));
-    } finally {
-      if (conciliateGen.current === generation) setConciliating(false);
-    }
+    });
   };
 
   const downloadPdf = async () => {
