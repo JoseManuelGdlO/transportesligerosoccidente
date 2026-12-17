@@ -1175,6 +1175,74 @@ describe("addPayment y complemento PPD", () => {
     assert.equal(dto.id, "doc-manual");
     assert.equal(dto.origen, "manual");
   });
+
+  it("un documento cancelado rechaza el abono y no lo crea", async () => {
+    const doc = {
+      id: "doc-cancelada",
+      tenant_id: "t1",
+      tipo: "cxc" as const,
+      origen: "manual" as const,
+      estatus: "cancelada" as const,
+      client_id: "client-1",
+      monto_original: "1000",
+      entidad_nombre: "Cliente",
+      folio: "F-1",
+      concepto: "Servicio",
+      fecha_emision: "2026-01-01",
+    };
+    mock.method(AccountDocument, "findOne", async () => doc as never);
+    const created = mock.method(AccountDocumentPayment, "create", async () => {
+      throw new Error("no debía crear el abono");
+    });
+
+    await assert.rejects(
+      () => addPayment("t1", "doc-cancelada", { monto: 100, fecha: "2026-10-15" }),
+      (err: Error & { status?: number }) => {
+        assert.equal(err.status, 400);
+        assert.equal(err.message, "Documento cancelado");
+        return true;
+      },
+    );
+    assert.equal(created.mock.calls.length, 0);
+  });
+
+  it("un abono que cubre el saldo marca pagada solo si la fila sigue abierta", async () => {
+    const doc = {
+      id: "doc-cubre",
+      tenant_id: "t1",
+      tipo: "cxc" as const,
+      origen: "manual" as const,
+      estatus: "abierta" as "abierta" | "pagada" | "cancelada",
+      client_id: "client-1",
+      monto_original: "1000",
+      entidad_nombre: "Cliente",
+      folio: "F-1",
+      concepto: "Servicio",
+      fecha_emision: "2026-01-01",
+      fecha_vencimiento: "2026-02-01",
+    };
+    mock.method(AccountDocument, "findOne", async () => doc as never);
+    let paymentReads = 0;
+    mock.method(AccountDocumentPayment, "findAll", async () => {
+      paymentReads += 1;
+      if (paymentReads === 1) return [] as never;
+      return [{ id: "pay-full", monto: "1000", fecha: "2026-10-15" }] as never;
+    });
+    mock.method(AccountDocumentPayment, "create", async () => ({ id: "pay-full" }) as never);
+    const updated = mock.method(AccountDocument, "update", async () => [1] as never);
+
+    const dto = await addPayment("t1", "doc-cubre", { monto: 1000, fecha: "2026-10-15" });
+
+    assert.equal(updated.mock.calls.length, 1);
+    const [patch, opts] = updated.mock.calls[0]?.arguments as [
+      { estatus?: string },
+      { where?: { id?: string; estatus?: string }; transaction?: unknown },
+    ];
+    assert.equal(patch.estatus, "pagada");
+    assert.deepEqual(opts.where, { id: "doc-cubre", estatus: "abierta" });
+    assert.equal(opts.transaction, tx);
+    assert.equal(dto.estatus, "pagada");
+  });
 });
 
 describe("búsqueda de cuentas por UUID", () => {
