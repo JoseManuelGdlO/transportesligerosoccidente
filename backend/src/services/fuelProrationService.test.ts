@@ -864,8 +864,15 @@ async function expectFolioLigadoBloqueado(opts: {
     );
     assert.equal(fuelLoadDestroy.mock.callCount(), 0);
     assert.equal(ticket.destroy.mock.callCount(), 0);
-    const query = invoiceLinkFindOne.mock.calls[0]!.arguments[0] as { transaction?: unknown };
+    const query = invoiceLinkFindOne.mock.calls[0]!.arguments[0] as {
+      transaction?: unknown;
+      where?: { tenant_id?: string; fuel_ticket_id?: string };
+    };
     assert.equal(query.transaction, opts.transaction);
+    if (opts.estatus === "borrador" && opts.transaction) {
+      assert.equal(query.where?.tenant_id, ticket.tenant_id);
+      assert.equal(query.where?.fuel_ticket_id, ticket.id);
+    }
   } finally {
     fuelLoadDestroy.mock.restore();
     ticketFindOne.mock.restore();
