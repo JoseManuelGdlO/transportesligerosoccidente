@@ -8,6 +8,9 @@ import type {
   Expense,
   FuelLoad,
   FuelTicket,
+  FuelInvoiceDetail,
+  FuelInvoiceListItem,
+  FuelInvoiceTicketRow,
   FuelProrationReport,
   FuelProrationUnitReport,
   FuelProrationAssignmentInput,
@@ -1398,6 +1401,89 @@ export async function deleteFuelTicket(id: string): Promise<void> {
   const res = await apiFetch(`/fuel-tickets/${id}`, { method: "DELETE" });
   if (res.ok || res.status === 204) return;
   await readJson(res);
+}
+
+export type FuelInvoiceDraftBody = {
+  supplier_id: string;
+  folio_proveedor: string;
+  descripcion: string;
+  fecha_emision: string;
+  fecha_vencimiento: string | null;
+  subtotal: number;
+  iva: number;
+  total: number;
+  proveedor_domicilio: string | null;
+};
+
+export async function fetchFuelInvoices(): Promise<FuelInvoiceListItem[]> {
+  const res = await apiFetch("/fuel-supplier-invoices");
+  return readJson(res);
+}
+
+export async function fetchFuelInvoice(id: string): Promise<FuelInvoiceDetail> {
+  const res = await apiFetch(`/fuel-supplier-invoices/${id}`);
+  return readJson(res);
+}
+
+export async function createFuelInvoice(body: FuelInvoiceDraftBody): Promise<FuelInvoiceDetail> {
+  const res = await apiFetch("/fuel-supplier-invoices", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  return readJson(res);
+}
+
+export async function updateFuelInvoice(id: string, body: FuelInvoiceDraftBody): Promise<FuelInvoiceDetail> {
+  const res = await apiFetch(`/fuel-supplier-invoices/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+  return readJson(res);
+}
+
+export async function fetchEligibleFuelTickets(
+  id: string,
+  params: { truck_id?: string; folio?: string; inicio?: string; fin?: string },
+): Promise<FuelInvoiceTicketRow[]> {
+  const q = new URLSearchParams();
+  if (params.truck_id) q.set("truck_id", params.truck_id);
+  if (params.folio) q.set("folio", params.folio);
+  if (params.inicio) q.set("inicio", params.inicio);
+  if (params.fin) q.set("fin", params.fin);
+  const qs = q.toString();
+  const res = await apiFetch(`/fuel-supplier-invoices/${id}/eligible-tickets${qs ? `?${qs}` : ""}`);
+  return readJson(res);
+}
+
+export async function setFuelInvoiceTickets(id: string, ticketIds: string[]): Promise<FuelInvoiceDetail> {
+  const res = await apiFetch(`/fuel-supplier-invoices/${id}/tickets`, {
+    method: "PUT",
+    body: JSON.stringify({ ticket_ids: ticketIds }),
+  });
+  return readJson(res);
+}
+
+export async function conciliateFuelInvoice(id: string): Promise<FuelInvoiceDetail> {
+  const res = await apiFetch(`/fuel-supplier-invoices/${id}/conciliar`, { method: "POST" });
+  return readJson(res);
+}
+
+export async function downloadFuelInvoiceGastosPdf(id: string, folioGastos: string): Promise<void> {
+  const res = await apiFetch(`/fuel-supplier-invoices/${id}/gastos.pdf`);
+  if (!res.ok) {
+    const j = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(typeof j.error === "string" ? j.error : "No se pudo descargar el archivo");
+  }
+  const blob = await res.blob();
+  const filename =
+    parseContentDispositionFilename(res.headers.get("Content-Disposition")) ||
+    `factura-ticket-gastos-${folioGastos}.pdf`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export type FuelSyncResult = {

@@ -7,6 +7,7 @@ import {
   confirmFuelTicketProration,
   createFuelTicket,
   deleteConfirmedFuelTicketProration,
+  fetchSuppliers,
   deleteFuelTicket,
   fetchFuelProration,
   fetchFuelSummary,
@@ -26,6 +27,7 @@ import type {
   FuelSummaryRow,
   FuelTicket,
   ProratedTicketBlock,
+  Supplier,
   ProratedTripRow,
 } from "@/types/tlo";
 import { Card } from "@/components/ui/card";
@@ -58,6 +60,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Check, Download, Fuel, Pencil, Plus, R
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { PageLoader, TableBodySkeleton } from "@/components/tlo/PageLoading";
+import { FuelInvoicesTab } from "@/components/tlo/FuelInvoicesTab";
 
 function monthRange(): { inicio: string; fin: string } {
   const now = new Date();
@@ -537,6 +540,7 @@ const emptyTicket = (): Omit<FuelTicket, "id" | "numero_economico" | "placas"> =
   ubicacion: "Gasolinera",
   origen: "manual",
   es_foraneo: false,
+  supplier_id: undefined,
 });
 
 type ImportReviewStatus = "pendiente" | "guardado" | "omitido";
@@ -614,6 +618,8 @@ export default function Combustibles() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
 
   const [importOpen, setImportOpen] = useState(false);
+  const [importSupplierId, setImportSupplierId] = useState("");
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [importPreview, setImportPreview] = useState<FuelImportPreviewResult | null>(null);
 
   const [assignContext, setAssignContext] = useState<TicketAssignContext | null>(null);
@@ -634,6 +640,21 @@ export default function Combustibles() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const activeTrucks = useMemo(() => trucks.filter((t) => t.estatus !== "baja"), [trucks]);
+
+  useEffect(() => {
+    if (!importOpen && !dialogOpen) return;
+    let active = true;
+    void fetchSuppliers()
+      .then((rows) => {
+        if (active) setSuppliers(rows);
+      })
+      .catch(() => {
+        if (active) toast.error("No se pudieron cargar los proveedores");
+      });
+    return () => {
+      active = false;
+    };
+  }, [importOpen, dialogOpen]);
 
   const loadTickets = useCallback(
     async (range?: { inicio: string; fin: string }) => {
@@ -851,6 +872,7 @@ export default function Combustibles() {
       importe_total: t.importe_total,
       ubicacion: t.ubicacion,
       origen: t.origen,
+      supplier_id: t.supplier_id,
     });
     setDialogOpen(true);
   };
@@ -883,6 +905,10 @@ export default function Combustibles() {
       toast.error("Datos inválidos en la fila");
       return;
     }
+    if (!importSupplierId) {
+      toast.error("Elige el proveedor de estos folios");
+      return;
+    }
     setConfirmingImportIndex(index);
     try {
       await createFuelTicket({
@@ -898,6 +924,7 @@ export default function Combustibles() {
         ubicacion: ticket.ubicacion,
         origen: "import_excel",
         external_id: ticket.external_id,
+        supplier_id: importSupplierId,
       });
       setImportReviewItems((prev) =>
         prev.map((row, i) => (i === index ? { ...row, status: "guardado" } : row)),
@@ -924,10 +951,15 @@ export default function Combustibles() {
         importe_total: form.importe_total || form.litros * form.precio_litro,
       };
       if (reviewTicketIndex != null) {
+        if (!importSupplierId) {
+          toast.error("Elige el proveedor de estos folios");
+          return;
+        }
         await createFuelTicket({
           ...body,
           origen: "import_excel",
           external_id: form.external_id ?? importReviewItems[reviewTicketIndex]?.ticket.external_id,
+          supplier_id: importSupplierId,
         });
         setImportReviewItems((prev) =>
           prev.map((item, i) => (i === reviewTicketIndex ? { ...item, status: "guardado" } : item)),
@@ -1004,6 +1036,10 @@ export default function Combustibles() {
       .map((item, index) => (item.status === "pendiente" ? index : -1))
       .filter((index) => index >= 0);
     if (pendingIndices.length === 0) return;
+    if (!importSupplierId) {
+      toast.error("Elige el proveedor de estos folios");
+      return;
+    }
 
     setConfirmingAllImports(true);
     let saved = 0;
@@ -1030,6 +1066,7 @@ export default function Combustibles() {
           ubicacion: ticket.ubicacion,
           origen: "import_excel",
           external_id: ticket.external_id,
+          supplier_id: importSupplierId,
         });
         nextItems[index] = { ...nextItems[index]!, status: "guardado" };
         saved++;
@@ -1182,6 +1219,7 @@ export default function Combustibles() {
           <TabsTrigger value="prorrateo">Prorrateo</TabsTrigger>
           <TabsTrigger value="confirmados">Prorrateos confirmados</TabsTrigger>
           <TabsTrigger value="resumen">Resumen mensual</TabsTrigger>
+          <TabsTrigger value="facturas">Facturas</TabsTrigger>
         </TabsList>
 
         <TabsContent value="tickets" className="space-y-4 mt-4">
@@ -1599,6 +1637,10 @@ export default function Combustibles() {
             </Table>
           </Card>
         </TabsContent>
+
+        <TabsContent value="facturas" className="mt-4">
+          <FuelInvoicesTab canCreate={canCreate} />
+        </TabsContent>
       </Tabs>
 
       <Dialog
@@ -1634,6 +1676,29 @@ export default function Combustibles() {
                 </SelectContent>
               </Select>
             </div>
+            {reviewTicketIndex == null && (
+              <div className="col-span-2 space-y-1">
+                <Label>Proveedor</Label>
+                <Select
+                  value={form.supplier_id || "__none__"}
+                  onValueChange={(value) =>
+                    setForm({ ...form, supplier_id: value === "__none__" ? null : value })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Sin proveedor" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">Sin proveedor</SelectItem>
+                    {suppliers.map((supplier) => (
+                      <SelectItem key={supplier.id} value={supplier.id}>
+                        {supplier.razon_social}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <div className="space-y-1">
               <Label>Fecha</Label>
               <Input type="date" value={form.fecha} onChange={(e) => setForm({ ...form, fecha: e.target.value })} />
@@ -1718,6 +1783,25 @@ export default function Combustibles() {
               Compatible con reporte Tothem: Folio, Tag, Numero Econ, Fecha, Hora, Ruta (ubicación), Odometro,
               Litros, Precio por litro, Importe. Se omiten Id Tothem, descripción corta y tag despachado.
             </p>
+            <div className="space-y-1 max-w-sm">
+              <Label>Proveedor</Label>
+              <Select
+                value={importSupplierId || "__none__"}
+                onValueChange={(value) => setImportSupplierId(value === "__none__" ? "" : value)}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Selecciona un proveedor" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">Selecciona un proveedor</SelectItem>
+                  {suppliers.map((supplier) => (
+                    <SelectItem key={supplier.id} value={supplier.id}>
+                      {supplier.razon_social}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <input
               ref={fileRef}
               type="file"
