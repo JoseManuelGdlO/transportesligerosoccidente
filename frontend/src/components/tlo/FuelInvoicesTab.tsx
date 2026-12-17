@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-import { fmtDate, fmtMXN, fmtNumber } from "@/lib/format";
+import { fmtDate, fmtMXNDecimal, fmtNumber } from "@/lib/format";
 import { totalesCoinciden } from "@/lib/fuelInvoiceConciliation";
 import {
   conciliateFuelInvoice,
@@ -413,12 +413,12 @@ export function FuelInvoicesTab({ canCreate }: Props) {
                   <p>
                     <span className="text-muted-foreground">Total </span>
                     <span className="font-semibold text-destructive">
-                      {fmtMXN(detail.cuadre.totalSeleccionado)}
+                      {fmtMXNDecimal(detail.cuadre.totalSeleccionado)}
                     </span>
                   </p>
                   <p>
                     <span className="text-muted-foreground">Restante </span>
-                    <span className="font-semibold text-success">{fmtMXN(detail.cuadre.restante)}</span>
+                    <span className="font-semibold text-success">{fmtMXNDecimal(detail.cuadre.restante)}</span>
                   </p>
                   {borrador && (
                     <Button
@@ -480,7 +480,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
                     </Button>
                   </TableCell>
                   <TableCell>{row.proveedor_nombre || "—"}</TableCell>
-                  <TableCell className="text-right">{fmtMXN(row.total)}</TableCell>
+                  <TableCell className="text-right">{fmtMXNDecimal(row.total)}</TableCell>
                   <TableCell>
                     <Badge variant={row.estatus === "conciliada" ? "secondary" : "outline"}>
                       {row.estatus === "conciliada" ? "Conciliada" : "Borrador"}
@@ -628,9 +628,9 @@ function InvoiceSummary({ detail }: { detail: FuelInvoiceDetail }) {
       <SummaryItem label="Descripción" value={detail.descripcion} />
       <SummaryItem label="Fecha de emisión" value={fmtDate(detail.fecha_emision)} />
       <SummaryItem label="Vencimiento" value={detail.fecha_vencimiento ? fmtDate(detail.fecha_vencimiento) : "—"} />
-      <SummaryItem label="Subtotal" value={fmtMXN(detail.subtotal)} />
-      <SummaryItem label="IVA" value={fmtMXN(detail.iva)} />
-      <SummaryItem label="Total" value={fmtMXN(detail.total)} />
+      <SummaryItem label="Subtotal" value={fmtMXNDecimal(detail.subtotal)} />
+      <SummaryItem label="IVA" value={fmtMXNDecimal(detail.iva)} />
+      <SummaryItem label="Total" value={fmtMXNDecimal(detail.total)} />
       <div className="col-span-2">
         <p className="text-xs text-muted-foreground">Domicilio</p>
         <p>{detail.proveedor_domicilio || "—"}</p>
@@ -696,7 +696,7 @@ function TicketTable({
               <TableCell className="whitespace-nowrap">{fmtDate(row.fecha)}</TableCell>
               <TableCell>{row.descripcion}</TableCell>
               <TableCell className="text-right">{fmtNumber(row.litros, 2)}</TableCell>
-              <TableCell className="text-right">{fmtMXN(row.importe)}</TableCell>
+              <TableCell className="text-right">{fmtMXNDecimal(row.importe)}</TableCell>
               {onAction && (
                 <TableCell className="text-right">
                   <Button
