@@ -680,16 +680,19 @@ export function FuelInvoicesTab({ canCreate }: Props) {
               </TableRow>
             ) : (
               invoices.map((row) => (
-                <TableRow key={row.id}>
-                  <TableCell>
-                    <Button
-                      variant="link"
-                      className="px-0 h-auto font-mono"
-                      onClick={() => void openInvoice(row.id)}
-                    >
-                      {row.folio_proveedor}
-                    </Button>
-                  </TableCell>
+                <TableRow
+                  key={row.id}
+                  className="cursor-pointer"
+                  onClick={() => void openInvoice(row.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      void openInvoice(row.id);
+                    }
+                  }}
+                  tabIndex={0}
+                >
+                  <TableCell className="font-mono text-primary">{row.folio_proveedor}</TableCell>
                   <TableCell>{row.proveedor_nombre || "—"}</TableCell>
                   <TableCell className="text-right">{fmtMXNSat(row.total)}</TableCell>
                   <TableCell>
