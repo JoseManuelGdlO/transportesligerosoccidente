@@ -416,6 +416,19 @@ describe("conciliateFuelInvoice", () => {
 });
 
 describe("altas y edición de la factura", () => {
+  it("rechaza montos con más de 6 decimales", async () => {
+    const createDocument = spyCuenta();
+    await exigeMensaje(
+      () =>
+        createFuelInvoice(
+          "t1",
+          borrador({ subtotal: 182595.85, iva: 29215.3360001, total: 211811.1860001 }),
+        ),
+      "Los montos aceptan hasta 6 decimales",
+    );
+    assert.equal(createDocument.mock.callCount(), 0);
+  });
+
   it("rechaza el alta si el subtotal más el IVA no es el total", async () => {
     const createDocument = spyCuenta();
     await exigeMensaje(

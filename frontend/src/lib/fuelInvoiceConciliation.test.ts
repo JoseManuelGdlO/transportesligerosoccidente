@@ -35,6 +35,7 @@ describe("cuadreFactura", () => {
 describe("totales y folios", () => {
   it("exige subtotal más IVA igual al total", () => {
     expect(totalesCoinciden(46081.9, 7230.99, 53312.89)).toBe(true);
+    expect(totalesCoinciden(182595.85, 29215.336, 211811.186)).toBe(true);
     expect(totalesCoinciden(100, 16, 115)).toBe(false);
   });
 

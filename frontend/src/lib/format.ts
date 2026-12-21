@@ -13,6 +13,14 @@ export const fmtMXNDecimal = (n: number) =>
     maximumFractionDigits: 2,
   }).format(n || 0);
 
+export const fmtMXNSat = (n: number) =>
+  new Intl.NumberFormat("es-MX", {
+    style: "currency",
+    currency: "MXN",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  }).format(n || 0);
+
 export const fmtNumber = (n: number, decimals = 0) =>
   new Intl.NumberFormat("es-MX", {
     minimumFractionDigits: decimals,

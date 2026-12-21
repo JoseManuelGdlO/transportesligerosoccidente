@@ -12,7 +12,7 @@ import {
   Trip,
   Truck,
 } from "../models";
-import { roundMoney } from "./calc";
+import { roundMoney, roundMoney6 } from "./calc";
 
 export type LineaGastoPdf = {
   operador: string;
@@ -62,6 +62,16 @@ function dinero(valor: number): string {
   const [entero, decimales] = Math.abs(redondo).toFixed(2).split(".");
   const miles = entero.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return `${signo}${miles}.${decimales ?? "00"}`;
+}
+
+function dineroFactura(valor: number): string {
+  const redondo = roundMoney6(valor);
+  const signo = redondo < 0 ? "-" : "";
+  const fijo = Math.abs(redondo).toFixed(6).replace(/0+$/, "");
+  const [entero, decimales = ""] = fijo.split(".");
+  const miles = entero.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const visibles = decimales.padEnd(2, "0");
+  return `${signo}${miles}.${visibles}`;
 }
 
 function litrosTexto(valor: number): string {
@@ -234,9 +244,9 @@ export function renderGastosPdf(input: GastosPdfInput): Promise<Buffer> {
       doc.y = y;
       doc.font("Helvetica").fontSize(10);
       doc.moveDown(0.6);
-      doc.text(`Subtotal: ${dinero(input.subtotal)}`);
-      doc.text(`IVA: ${dinero(input.iva)}`);
-      doc.text(`Total: ${dinero(input.total)}`);
+      doc.text(`Subtotal: ${dineroFactura(input.subtotal)}`);
+      doc.text(`IVA: ${dineroFactura(input.iva)}`);
+      doc.text(`Total: ${dineroFactura(input.total)}`);
       doc.end();
     } catch (error) {
       reject(error instanceof Error ? error : new Error(String(error)));
@@ -275,9 +285,9 @@ export async function loadGastosPdfInput(tenantId: string, invoiceId: string): P
     folioGastos: invoice.folio_gastos,
     fechaEmision: textoFecha(invoice.fecha_emision),
     fechaVencimiento: textoFecha(invoice.fecha_vencimiento),
-    subtotal: roundMoney(Number(invoice.subtotal)),
-    iva: roundMoney(Number(invoice.iva)),
-    total: roundMoney(Number(invoice.total)),
+    subtotal: roundMoney6(Number(invoice.subtotal)),
+    iva: roundMoney6(Number(invoice.iva)),
+    total: roundMoney6(Number(invoice.total)),
     lineas,
   };
 }

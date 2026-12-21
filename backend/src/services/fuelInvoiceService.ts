@@ -18,7 +18,7 @@ import { createDocument } from "./accountDocumentService";
 export const fuelInvoiceAccounts = {
   createDocument,
 };
-import { roundMoney } from "./calc";
+import { cabeEn6Decimales, roundMoney, roundMoney6 } from "./calc";
 import {
   cuadreFactura,
   costosDeViajesCoinciden,
@@ -111,10 +111,13 @@ function esUnico(err: unknown): boolean {
 }
 
 function assertMontos(input: FuelInvoiceDraftInput): void {
+  if (![input.subtotal, input.iva, input.total].every(cabeEn6Decimales)) {
+    throw httpError("Los montos aceptan hasta 6 decimales", 400);
+  }
   if (!totalesCoinciden(input.subtotal, input.iva, input.total)) {
     throw httpError("El subtotal más el IVA debe ser igual al total", 400);
   }
-  if (!(roundMoney(input.total) > 0)) {
+  if (!(roundMoney6(input.total) > 0)) {
     throw httpError("El monto debe ser mayor a 0", 400);
   }
 }
@@ -128,9 +131,9 @@ function camposBorrador(input: FuelInvoiceDraftInput) {
     descripcion: input.descripcion.trim() || "DIESEL",
     fecha_emision: input.fecha_emision,
     fecha_vencimiento: input.fecha_vencimiento?.trim() || null,
-    subtotal: String(roundMoney(input.subtotal)),
-    iva: String(roundMoney(input.iva)),
-    total: String(roundMoney(input.total)),
+    subtotal: String(roundMoney6(input.subtotal)),
+    iva: String(roundMoney6(input.iva)),
+    total: String(roundMoney6(input.total)),
     proveedor_domicilio: input.proveedor_domicilio?.trim() || null,
   };
 }
@@ -178,9 +181,9 @@ function encabezado(invoice: FuelSupplierInvoice): FuelInvoiceListItem {
     descripcion: invoice.descripcion,
     fecha_emision: invoice.fecha_emision,
     fecha_vencimiento: invoice.fecha_vencimiento ?? null,
-    subtotal: roundMoney(Number(invoice.subtotal)),
-    iva: roundMoney(Number(invoice.iva)),
-    total: roundMoney(Number(invoice.total)),
+    subtotal: roundMoney6(Number(invoice.subtotal)),
+    iva: roundMoney6(Number(invoice.iva)),
+    total: roundMoney6(Number(invoice.total)),
     proveedor_domicilio: invoice.proveedor_domicilio ?? null,
     account_document_id: invoice.account_document_id ?? null,
   };

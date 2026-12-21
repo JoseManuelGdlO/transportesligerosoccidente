@@ -55,9 +55,9 @@ export function initFuelSupplierInvoice(sequelize: Sequelize) {
       },
       fecha_emision: { type: DataTypes.DATEONLY, allowNull: false },
       fecha_vencimiento: { type: DataTypes.DATEONLY, allowNull: true },
-      subtotal: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
-      iva: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
-      total: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
+      subtotal: { type: DataTypes.DECIMAL(18, 6), allowNull: false },
+      iva: { type: DataTypes.DECIMAL(18, 6), allowNull: false },
+      total: { type: DataTypes.DECIMAL(18, 6), allowNull: false },
       proveedor_domicilio: { type: DataTypes.STRING(512), allowNull: true },
       estatus: {
         type: DataTypes.ENUM("borrador", "conciliada"),

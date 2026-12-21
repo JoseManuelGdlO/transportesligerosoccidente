@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-import { fmtDate, fmtMXNDecimal, fmtNumber } from "@/lib/format";
+import { fmtDate, fmtMXNDecimal, fmtMXNSat, fmtNumber } from "@/lib/format";
 import { totalesCoinciden } from "@/lib/fuelInvoiceConciliation";
 import {
   conciliateFuelInvoice,
@@ -617,12 +617,12 @@ export function FuelInvoicesTab({ canCreate }: Props) {
                   <p>
                     <span className="text-muted-foreground">Total </span>
                     <span className="font-semibold text-destructive">
-                      {fmtMXNDecimal(detail.cuadre.totalSeleccionado)}
+                      {fmtMXNSat(detail.cuadre.totalSeleccionado)}
                     </span>
                   </p>
                   <p>
                     <span className="text-muted-foreground">Restante </span>
-                    <span className="font-semibold text-success">{fmtMXNDecimal(detail.cuadre.restante)}</span>
+                    <span className="font-semibold text-success">{fmtMXNSat(detail.cuadre.restante)}</span>
                   </p>
                   {borrador && (
                     <Button
@@ -691,7 +691,7 @@ export function FuelInvoicesTab({ canCreate }: Props) {
                     </Button>
                   </TableCell>
                   <TableCell>{row.proveedor_nombre || "—"}</TableCell>
-                  <TableCell className="text-right">{fmtMXNDecimal(row.total)}</TableCell>
+                  <TableCell className="text-right">{fmtMXNSat(row.total)}</TableCell>
                   <TableCell>
                     <Badge variant={row.estatus === "conciliada" ? "secondary" : "outline"}>
                       {row.estatus === "conciliada" ? "Conciliada" : "Borrador"}
@@ -806,7 +806,7 @@ function InvoiceFields({
   );
 }
 
-const MONEY_INPUT = /^-?\d*\.?\d{0,2}$/;
+const MONEY_INPUT = /^-?\d*\.?\d{0,6}$/;
 
 function moneyDraft(raw: string): { keep: boolean; inProgress: boolean; amount: number | null } {
   if (raw === "") return { keep: true, inProgress: false, amount: 0 };
@@ -882,9 +882,9 @@ function InvoiceSummary({ detail }: { detail: FuelInvoiceDetail }) {
       <SummaryItem label="Descripción" value={detail.descripcion} />
       <SummaryItem label="Fecha de emisión" value={fmtDate(detail.fecha_emision)} />
       <SummaryItem label="Vencimiento" value={detail.fecha_vencimiento ? fmtDate(detail.fecha_vencimiento) : "—"} />
-      <SummaryItem label="Subtotal" value={fmtMXNDecimal(detail.subtotal)} />
-      <SummaryItem label="IVA" value={fmtMXNDecimal(detail.iva)} />
-      <SummaryItem label="Total" value={fmtMXNDecimal(detail.total)} />
+      <SummaryItem label="Subtotal" value={fmtMXNSat(detail.subtotal)} />
+      <SummaryItem label="IVA" value={fmtMXNSat(detail.iva)} />
+      <SummaryItem label="Total" value={fmtMXNSat(detail.total)} />
       <div className="col-span-2">
         <p className="text-xs text-muted-foreground">Domicilio</p>
         <p>{detail.proveedor_domicilio || "—"}</p>

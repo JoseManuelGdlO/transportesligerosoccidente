@@ -30,9 +30,15 @@ describe("cuadreFactura", () => {
     assert.equal(cuadreFactura(0, []).puedeConciliar, false);
   });
 
-  it("redondea cada importe antes de sumar", () => {
-    const cuadre = cuadreFactura(10, [0.014, 0.014, 9.98]);
-    assert.equal(cuadre.totalSeleccionado, 10);
+  it("redondea cada importe a 6 decimales antes de sumar", () => {
+    const cuadre = cuadreFactura(10.000008, [0.000004, 0.000004, 10]);
+    assert.equal(cuadre.totalSeleccionado, 10.000008);
+    assert.equal(cuadre.puedeConciliar, true);
+  });
+
+  it("cuadra un total con 6 decimales", () => {
+    const cuadre = cuadreFactura(211811.186, [182595.85, 29215.336]);
+    assert.equal(cuadre.restante, 0);
     assert.equal(cuadre.puedeConciliar, true);
   });
 });
@@ -40,6 +46,10 @@ describe("cuadreFactura", () => {
 describe("totalesCoinciden", () => {
   it("acepta subtotal más IVA igual al total", () => {
     assert.equal(totalesCoinciden(46081.9, 7230.99, 53312.89), true);
+  });
+
+  it("acepta hasta 6 decimales", () => {
+    assert.equal(totalesCoinciden(182595.85, 29215.336, 211811.186), true);
   });
 
   it("rechaza un total distinto", () => {

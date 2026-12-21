@@ -198,6 +198,14 @@ export function roundMoney(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+export function roundMoney6(n: number): number {
+  return Number(n.toFixed(6));
+}
+
+export function cabeEn6Decimales(n: number): boolean {
+  return Number.isFinite(n) && Math.abs(n - roundMoney6(n)) < 1e-9;
+}
+
 export interface AccountItemBalance {
   id: string;
   tipo: "incidencia" | "prestamo" | "pendiente" | string;
