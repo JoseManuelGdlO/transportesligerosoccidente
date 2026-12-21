@@ -571,9 +571,14 @@ export async function importFuelTicketsFromBuffer(
   tenantId: string,
   buffer: Buffer,
   origen: FuelTicketOrigen = "import_excel",
+  supplierId?: string | null,
 ): Promise<FuelImportResult> {
   const parsed = await parseFuelTicketsFromBuffer(tenantId, buffer, origen);
-  const { toInsert, errores } = parsed;
+  const { errores } = parsed;
+  const proveedorId = typeof supplierId === "string" ? supplierId.trim() : "";
+  const toInsert = proveedorId
+    ? parsed.toInsert.map((row) => ({ ...row, supplier_id: proveedorId }))
+    : parsed.toInsert;
   const rangeFields =
     parsed.inicio && parsed.fin ? { inicio: parsed.inicio, fin: parsed.fin } : {};
 

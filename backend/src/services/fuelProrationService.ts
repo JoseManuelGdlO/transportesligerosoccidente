@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { Op, type Transaction } from "sequelize";
-import { FuelLoad, FuelProrationAssignment, FuelTicket, Route, Trip, Truck, sequelize } from "../models";
+import {
+  FuelLoad,
+  FuelProrationAssignment,
+  FuelTicket,
+  Route,
+  Trip,
+  Truck,
+  sequelize,
+} from "../models";
+import { assertTicketNotLinkedToInvoice } from "./fuelInvoiceTicketGuard";
 import {
   getConfirmedTripIdsForTruck,
   getDraftAssignmentsForTruck,
@@ -922,6 +931,7 @@ export async function reopenTicketProration(
   transaction?: Transaction,
 ): Promise<void> {
   const ticket = await getConfirmedTicketOrThrow(tenantId, ticketId, transaction);
+  await assertTicketNotLinkedToInvoice(tenantId, ticketId, ticket.folio, transaction);
 
   await runInTransaction(transaction, async (t) => {
     await FuelLoad.destroy({
@@ -945,6 +955,7 @@ export async function reopenTicketProration(
 
 export async function deleteConfirmedTicketProration(tenantId: string, ticketId: string): Promise<void> {
   const ticket = await getConfirmedTicketOrThrow(tenantId, ticketId);
+  await assertTicketNotLinkedToInvoice(tenantId, ticketId, ticket.folio);
 
   await sequelize.transaction(async (t) => {
     await FuelLoad.destroy({

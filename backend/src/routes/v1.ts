@@ -29,6 +29,7 @@ import * as fuelConfigC from "../controllers/fuelConfigController";
 import * as reportsFuelC from "../controllers/reportsFuelController";
 import * as reportsMaintenanceC from "../controllers/reportsMaintenanceController";
 import * as fuelProrationC from "../controllers/fuelProrationController";
+import * as fuelInvoiceC from "../controllers/fuelInvoiceController";
 import { uploadFuelImport } from "../middlewares/uploadFuelImport";
 import * as docTypeC from "../controllers/documentTypeController";
 import * as docC from "../controllers/documentController";
@@ -127,7 +128,14 @@ r.delete("/clients/:id", authenticateJwt, requirePermission("catalogos.editar"),
 r.get(
   "/suppliers",
   authenticateJwt,
-  requirePermission("proveedores.ver", "cuentas.ver", "viajes.crear", "catalogos.ver", "catalogos.editar"),
+  requirePermission(
+    "proveedores.ver",
+    "cuentas.ver",
+    "viajes.crear",
+    "catalogos.ver",
+    "catalogos.editar",
+    "combustibles.ver",
+  ),
   supplierC.listSuppliers,
 );
 r.get(
@@ -742,6 +750,14 @@ r.post(
   requirePermission("combustibles.importar"),
   fuelConfigC.postFuelSyncNow,
 );
+r.get("/fuel-supplier-invoices", authenticateJwt, requirePermission("combustibles.ver"), fuelInvoiceC.list);
+r.post("/fuel-supplier-invoices", authenticateJwt, requirePermission("combustibles.crear"), fuelInvoiceC.create);
+r.get("/fuel-supplier-invoices/:id", authenticateJwt, requirePermission("combustibles.ver"), fuelInvoiceC.get);
+r.patch("/fuel-supplier-invoices/:id", authenticateJwt, requirePermission("combustibles.crear"), fuelInvoiceC.patch);
+r.get("/fuel-supplier-invoices/:id/eligible-tickets", authenticateJwt, requirePermission("combustibles.ver"), fuelInvoiceC.eligible);
+r.put("/fuel-supplier-invoices/:id/tickets", authenticateJwt, requirePermission("combustibles.crear"), fuelInvoiceC.setTickets);
+r.post("/fuel-supplier-invoices/:id/conciliar", authenticateJwt, requirePermission("combustibles.crear"), fuelInvoiceC.conciliar);
+r.get("/fuel-supplier-invoices/:id/gastos.pdf", authenticateJwt, requirePermission("combustibles.ver"), fuelInvoiceC.pdf);
 r.get(
   "/tenant/fuel",
   authenticateJwt,

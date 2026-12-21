@@ -306,6 +306,40 @@ export interface FuelTicket {
   placas?: string;
 }
 
+export type FuelInvoiceEstatus = "borrador" | "conciliada";
+
+export interface FuelInvoiceTicketRow {
+  fuel_ticket_id: string;
+  folio: string | null;
+  unidad: string;
+  proveedor: string;
+  fecha: string;
+  descripcion: string;
+  litros: number;
+  importe: number;
+}
+
+export interface FuelInvoiceDetail {
+  id: string;
+  estatus: FuelInvoiceEstatus;
+  supplier_id: string;
+  proveedor_nombre: string;
+  folio_proveedor: string;
+  folio_gastos: string | null;
+  descripcion: string;
+  fecha_emision: string;
+  fecha_vencimiento: string | null;
+  subtotal: number;
+  iva: number;
+  total: number;
+  proveedor_domicilio: string | null;
+  account_document_id: string | null;
+  cuadre: { totalSeleccionado: number; restante: number; puedeConciliar: boolean };
+  seleccionados: FuelInvoiceTicketRow[];
+}
+
+export type FuelInvoiceListItem = Omit<FuelInvoiceDetail, "seleccionados" | "cuadre">;
+
 export interface ProratedTripRow {
   trip_id: string;
   folio: string;
