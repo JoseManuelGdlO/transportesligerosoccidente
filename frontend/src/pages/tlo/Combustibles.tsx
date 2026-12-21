@@ -61,6 +61,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { PageLoader, TableBodySkeleton } from "@/components/tlo/PageLoading";
 import { FuelInvoicesTab } from "@/components/tlo/FuelInvoicesTab";
+import { SupplierCreateDialog } from "@/components/tlo/SupplierCreateDialog";
 
 function monthRange(): { inicio: string; fin: string } {
   const now = new Date();
@@ -590,6 +591,7 @@ export default function Combustibles() {
   const { hasPermission } = useAuth();
   const canCreate = hasPermission("combustibles.crear");
   const canImport = hasPermission("combustibles.importar");
+  const canManageSuppliers = hasPermission("proveedores.gestionar");
   const canDelete = hasPermission("combustibles.eliminar");
   const isAdmin = hasPermission("usuarios.gestionar");
 
@@ -620,6 +622,7 @@ export default function Combustibles() {
   const [importOpen, setImportOpen] = useState(false);
   const [importSupplierId, setImportSupplierId] = useState("");
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [newSupplierOpen, setNewSupplierOpen] = useState(false);
   const [importPreview, setImportPreview] = useState<FuelImportPreviewResult | null>(null);
 
   const [assignContext, setAssignContext] = useState<TicketAssignContext | null>(null);
@@ -1116,6 +1119,7 @@ export default function Combustibles() {
       setImportPreview(null);
       setImportReviewItems([]);
     }
+    if (!open) setNewSupplierOpen(false);
     setImportOpen(open);
   };
 
@@ -1773,7 +1777,13 @@ export default function Combustibles() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={importOpen} onOpenChange={handleImportOpenChange}>
+      <Dialog
+        open={importOpen}
+        onOpenChange={(open) => {
+          if (!open && newSupplierOpen) return;
+          handleImportOpenChange(open);
+        }}
+      >
         <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Importar consumos (Excel / CSV)</DialogTitle>
@@ -1783,24 +1793,32 @@ export default function Combustibles() {
               Compatible con reporte Tothem: Folio, Tag, Numero Econ, Fecha, Hora, Ruta (ubicación), Odometro,
               Litros, Precio por litro, Importe. Se omiten Id Tothem, descripción corta y tag despachado.
             </p>
-            <div className="space-y-1 max-w-sm">
+            <div className="space-y-1 max-w-md">
               <Label>Proveedor</Label>
-              <Select
-                value={importSupplierId || "__none__"}
-                onValueChange={(value) => setImportSupplierId(value === "__none__" ? "" : value)}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecciona un proveedor" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">Selecciona un proveedor</SelectItem>
-                  {suppliers.map((supplier) => (
-                    <SelectItem key={supplier.id} value={supplier.id}>
-                      {supplier.razon_social}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="flex gap-2">
+                <Select
+                  value={importSupplierId || "__none__"}
+                  onValueChange={(value) => setImportSupplierId(value === "__none__" ? "" : value)}
+                >
+                  <SelectTrigger className="flex-1">
+                    <SelectValue placeholder="Selecciona un proveedor" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">Selecciona un proveedor</SelectItem>
+                    {suppliers.map((supplier) => (
+                      <SelectItem key={supplier.id} value={supplier.id}>
+                        {supplier.razon_social}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {canManageSuppliers && (
+                  <Button type="button" variant="outline" onClick={() => setNewSupplierOpen(true)}>
+                    <Plus className="h-4 w-4 mr-1" />
+                    Nuevo
+                  </Button>
+                )}
+              </div>
             </div>
             <input
               ref={fileRef}
@@ -1953,6 +1971,15 @@ export default function Combustibles() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <SupplierCreateDialog
+        open={newSupplierOpen}
+        onOpenChange={setNewSupplierOpen}
+        onCreated={(supplier) => {
+          setSuppliers((prev) => (prev.some((row) => row.id === supplier.id) ? prev : [...prev, supplier]));
+          if ((supplier.estatus ?? "activo") === "activo") setImportSupplierId(supplier.id);
+        }}
+      />
 
       {assignContext && (
         <TicketAssignDialog
