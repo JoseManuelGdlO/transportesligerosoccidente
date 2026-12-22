@@ -1,6 +1,6 @@
 import { Workbook, type Cell, type FillPattern } from "exceljs";
 import { describe, expect, it } from "vitest";
-import { buildWorkbookBuffer } from "@/lib/exportXlsx";
+import { buildWorkbookBuffer } from "@/lib/exportXlsxBuild";
 import {
   buildReportDownload,
   buildRouteBreakdownDownload,

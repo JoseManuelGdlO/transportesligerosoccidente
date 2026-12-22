@@ -1,7 +1,7 @@
 import { Workbook } from "exceljs";
 import { describe, expect, it } from "vitest";
 import type { jsPDF } from "jspdf";
-import { buildWorkbookBuffer } from "@/lib/exportXlsx";
+import { buildWorkbookBuffer } from "@/lib/exportXlsxBuild";
 import { fmtNumber } from "@/lib/format";
 import {
   buildCobranzaPdf,

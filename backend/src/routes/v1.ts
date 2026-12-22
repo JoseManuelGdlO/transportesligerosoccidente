@@ -38,6 +38,7 @@ import * as pushC from "../controllers/pushController";
 import * as satCatalogC from "../controllers/satCatalogController";
 import * as supplierC from "../controllers/supplierController";
 import * as accountDocC from "../controllers/accountDocumentController";
+import * as exportC from "../controllers/exportController";
 import * as accountClassC from "../controllers/accountClassificationController";
 import * as paymentComplementC from "../controllers/paymentComplementController";
 import { uploadDriverDocument, uploadTruckDocument } from "../middlewares/uploadDocument";
@@ -169,6 +170,12 @@ r.post("/account-classifications/variables/:id/values", authenticateJwt, require
 r.patch("/account-classifications/values/:id", authenticateJwt, requirePermission("cuentas.gestionar"), accountClassC.patchValue);
 r.delete("/account-classifications/values/:id", authenticateJwt, requirePermission("cuentas.gestionar"), accountClassC.deleteValue);
 
+r.post(
+  "/exports/xlsx",
+  authenticateJwt,
+  requirePermission("cuentas.ver", "reportes.ver"),
+  exportC.postWorkbookExport,
+);
 r.get("/account-documents/aging", authenticateJwt, requirePermission("cuentas.ver"), accountDocC.getAging);
 r.get(
   "/account-documents/cobranza-report",
